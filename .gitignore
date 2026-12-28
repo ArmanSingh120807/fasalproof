@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.env
+.env.*
+!.dev.vars.example
+!.env.example
+*.local
+coverage/
+playwright-report/
+test-results/
+docs/LOCAL_DEMO_CREDENTIALS.md

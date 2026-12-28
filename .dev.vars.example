@@ -1,0 +1,21 @@
+# Copy this file to .dev.vars for local Cloudflare Worker development.
+# Never commit .dev.vars or real secrets/credentials.
+
+# Optional: DeepSeek API key for consent-gated AI comparison (Prompt 10)
+# DEEPSEEK_API_KEY=replace-with-your-deepseek-key
+
+# Development-only demo seed accounts (used by scripts/seed-local.mjs)
+SEED_FARMER_A_EMAIL=ravi.farmer@fasalproof.demo
+SEED_FARMER_A_NAME=Ravi Deshmukh
+SEED_FARMER_A_PASSWORD=replace-with-local-dev-password
+
+SEED_FARMER_B_EMAIL=meena.farmer@fasalproof.demo
+SEED_FARMER_B_NAME=Meena Kulkarni
+SEED_FARMER_B_PASSWORD=replace-with-local-dev-password
+
+SEED_OFFICER_EMAIL=anita.officer@fasalproof.demo
+SEED_OFFICER_NAME=Anita Verma
+SEED_OFFICER_PASSWORD=replace-with-local-dev-password
+
+# Shared local dev password for the 8 additional synthetic demo farmers (seed-demo-farmers.mjs)
+SEED_DEMO_FARMER_PASSWORD=replace-with-local-dev-password
