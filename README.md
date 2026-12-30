@@ -65,6 +65,9 @@ With separate consent, **Run AI comparison** checks visible changes against the 
 Weather support uses [Open-Meteo](https://open-meteo.com/en/docs/historical-weather-api) at the farm pin. The three-day screen uses the [IMD heavy rainfall reference](https://mausam.imd.gov.in/imd_latest/contents/pdf/pubbrochures/Heavy%20Rainfall%20Warning%20Services.pdf) of 64.5 mm in a day and a demo threshold of 20 mm over three days for partial support. Today's totals are provisional. Low local rainfall cannot rule out flooding. For drought, the 30 completed days before the incident are compared with the median for corresponding periods in the preceding five years. At most half the median is strong support and below four fifths is partial. A median below 10 mm or missing history is inconclusive. These are demo rules, not official weather findings or insurer criteria.
 
 ## Useful Commands
+
+Push changes to `main` to run the [GitHub deployment workflow](https://github.com/ArmanSingh120807/fasalproof/actions/workflows/deploy.yml). See [Cloudflare setup](docs/deployment.md#4-deploy-worker--assets) for the required repository secrets and migration steps.
+
 - `npm test` — Run Vitest unit and Miniflare Worker/D1/R2 integration tests
 - `npm run build` — Build frontend assets with Vite into `dist/`
 - `npm run lint` — Run ESLint across `shared/`, `worker/`, `frontend/src/`, `scripts/`, and `tests/`

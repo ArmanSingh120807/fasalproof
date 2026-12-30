@@ -34,6 +34,14 @@ This guide covers deploying FasalProof onto **Cloudflare Workers (with Static As
 - **Account seeding:** Do **not** seed production with default demo passwords. Provision production/demo accounts using explicit environment secrets or an isolated admin seed run.
 
 ## 4. Deploy Worker & Assets
+
+Pushing or merging into `main` on `ArmanSingh120807/fasalproof` starts [Deploy FasalProof](https://github.com/ArmanSingh120807/fasalproof/actions/workflows/deploy.yml). GitHub installs the locked dependencies, lints, builds and tests before deploying the existing `fasalproof` Worker and its static assets. It checks the [live revision](https://fasalproof.fasalproof-demo.workers.dev/deployment.txt) and the API health endpoint. The PC can be offline after pushing.
+
+For one-time setup, save `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in [repository Actions secrets](https://github.com/ArmanSingh120807/fasalproof/settings/secrets/actions). Follow the [Cloudflare token guide](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/) and limit the token to the target account and Worker where possible. Only trusted collaborators should have write access. Keep Gemini and Scrappa keys in Cloudflare Worker secrets. After adding or rotating a deployment token, select **Run workflow** on **main**.
+
+The workflow never seeds accounts, resets data or runs remote migrations. Apply any required backward-compatible D1 migration before merging code that depends on it. Avoid enabling a second build trigger in the Cloudflare dashboard.
+
+To deploy manually from an authenticated workstation, run the following commands. Only GitHub deployments publish a revision file.
 ```bash
 npm run build
 npx wrangler deploy

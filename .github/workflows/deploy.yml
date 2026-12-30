@@ -1,0 +1,62 @@
+name: Deploy FasalProof
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fasalproof-production
+  cancel-in-progress: false
+
+jobs:
+  production:
+    if: github.ref == 'refs/heads/main' && github.repository == 'ArmanSingh120807/fasalproof'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npm test
+      - name: Check that this commit is still on top of main
+        run: |
+          head=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "::error::A newer commit is on main. Deploy the latest run instead."
+            exit 1
+          fi
+      - name: Deploy the existing Worker and assets
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
+            echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID to Actions secrets, then rerun this workflow."
+            exit 1
+          fi
+          printf '%s\n' "$GITHUB_SHA" > dist/deployment.txt
+          ./node_modules/.bin/wrangler deploy --keep-vars
+      - name: Verify the live build and API
+        run: |
+          site=https://fasalproof.fasalproof-demo.workers.dev
+          for attempt in {1..18}; do
+            if curl -fsS --max-time 10 "$site/deployment.txt?rev=$GITHUB_SHA" | cmp -s dist/deployment.txt - &&
+               curl -fsS --max-time 10 "$site/api/health" | jq -e '.ok == true and .service == "fasalproof-api"'; then
+              echo "Verified $GITHUB_SHA at $site" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::The live revision or health check could not be verified. Check the Cloudflare deployment."
+          exit 1
