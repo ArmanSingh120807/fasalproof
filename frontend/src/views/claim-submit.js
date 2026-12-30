@@ -7,6 +7,7 @@ import {
   saveClaimDraft
 } from '../lib/drafts.js';
 import { resizeImageToJpeg } from '../lib/image.js';
+import { isSamplePhoto, samplePicker, samplePin, sampleLocationButton } from '../lib/presentation.js';
 import { alertBanner, el, renderEmptyState, renderLoadingState, statusChip } from '../lib/ui.js';
 
 export function renderClaimSubmitView({ user, preselectedFarmId, resumeDraft, navigate }) {
@@ -136,7 +137,7 @@ export function renderClaimSubmitView({ user, preselectedFarmId, resumeDraft, na
 
     const descInput = el('textarea', {
       id: 'claim-desc',
-      placeholder: 'Optional notes about visible crop damage or weather conditions...',
+      placeholder: 'Describe what you saw, for example “Standing water in the East. Flattened plants in the North.”',
       value: loadedDraft?.description || ''
     });
 
@@ -149,7 +150,8 @@ export function renderClaimSubmitView({ user, preselectedFarmId, resumeDraft, na
     function updateGpsSummary() {
       if (gpsLat !== null && gpsLng !== null) {
         const accText = gpsAccuracy !== null ? ` (±${Math.round(gpsAccuracy)} m)` : '';
-        gpsSummary.textContent = `Device GPS captured: ${gpsLat.toFixed(5)}, ${gpsLng.toFixed(5)}${accText}`;
+        const source = gpsSource === 'manual' ? 'Sample location · approximate' : 'Device GPS captured';
+        gpsSummary.textContent = `${source} · ${gpsLat.toFixed(6)}, ${gpsLng.toFixed(6)}${accText}`;
       } else {
         gpsSummary.textContent = 'Optional: capture device GPS when at the field (coordinates may be omitted).';
       }
@@ -288,11 +290,15 @@ export function renderClaimSubmitView({ user, preselectedFarmId, resumeDraft, na
     }
 
     async function loadSelectedFarmReferences() {
+      const selectedFarm = farmSelect.value;
       for (const dir of DIRECTIONS) {
+        refPhotosByDir[dir] = null;
         refBoxMap[dir].replaceChildren(el('span', { className: 'muted', style: 'font-size:0.84rem;' }, 'Loading reference photo...'));
       }
+      refreshPairedPreview();
       try {
-        const data = await api.getFarm(farmSelect.value);
+        const data = await api.getFarm(selectedFarm);
+        if (selectedFarm !== farmSelect.value) return;
         for (const p of data.reference_photos || []) {
           refPhotosByDir[p.direction] = p;
         }
@@ -311,10 +317,23 @@ export function renderClaimSubmitView({ user, preselectedFarmId, resumeDraft, na
         }
         refreshPairedPreview();
       } catch (err) {
+        if (selectedFarm !== farmSelect.value) return;
         alertSlot.replaceChildren(alertBanner('error', 'Could not load farm reference photos', err.message));
       }
     }
 
+    const samples = samplePicker('damage',claimPhotos,async () => {
+      alertSlot.replaceChildren();
+      await persistDraftLocal();
+    });
+    const sampleGpsBtn = sampleLocationButton(async () => {
+      gpsLat = samplePin.lat;
+      gpsLng = samplePin.lng;
+      gpsAccuracy = null;
+      gpsSource = 'manual';
+      updateGpsSummary();
+      await persistDraftLocal();
+    });
     const slotsGrid = el(
       'div',
       { className: 'directions-grid' },
@@ -332,6 +351,7 @@ export function renderClaimSubmitView({ user, preselectedFarmId, resumeDraft, na
         });
 
         function renderClaimSlotPreview(d) {
+          samples.sync();
           previewArea.replaceChildren();
           if (!claimPhotos[d]) return;
           if (!claimPreviewUrls[d]) {
@@ -345,7 +365,8 @@ export function renderClaimSubmitView({ user, preselectedFarmId, resumeDraft, na
               el(
                 'div',
                 { className: 'btn-row' },
-                el('span', { className: 'muted', style: 'font-size:0.82rem;' }, `${Math.round(claimPhotos[d].size / 1024)} KB JPEG`),
+                el('span', { className: 'muted', style: 'font-size:0.82rem;' },
+                  isSamplePhoto(claimPhotos[d]) ? 'Demo photo' : `${Math.round(claimPhotos[d].size / 1024)} KB JPEG`),
                 el(
                   'button',
                   {
@@ -372,17 +393,19 @@ export function renderClaimSubmitView({ user, preselectedFarmId, resumeDraft, na
           renderClaimSlotPreview(dir);
         }
 
+        function attachPhoto(file) {
+          if (claimPreviewUrls[dir]) URL.revokeObjectURL(claimPreviewUrls[dir]);
+          claimPhotos[dir] = file;
+          claimPreviewUrls[dir] = URL.createObjectURL(file);
+          renderClaimSlotPreview(dir);
+          refreshPairedPreview();
+        }
         fileInput.addEventListener('change', async () => {
           const file = fileInput.files?.[0];
           if (!file) return;
           alertSlot.replaceChildren();
           try {
-            const resized = await resizeImageToJpeg(file, dir);
-            if (claimPreviewUrls[dir]) URL.revokeObjectURL(claimPreviewUrls[dir]);
-            claimPhotos[dir] = resized;
-            claimPreviewUrls[dir] = URL.createObjectURL(resized);
-            renderClaimSlotPreview(dir);
-            refreshPairedPreview();
+            attachPhoto(await resizeImageToJpeg(file, dir));
             await persistDraftLocal();
           } catch (err) {
             fileInput.value = '';
@@ -396,6 +419,7 @@ export function renderClaimSubmitView({ user, preselectedFarmId, resumeDraft, na
           el('div', { className: 'photo-slot-title' }, el('label', { for: `claim-file-${dir}` }, `${dir} retake`)),
           refBox,
           fileInput,
+          samples.slot(dir,fileInput,attachPhoto),
           previewArea
         );
       })
@@ -422,6 +446,7 @@ export function renderClaimSubmitView({ user, preselectedFarmId, resumeDraft, na
       {
         onSubmit: async (e) => {
           e.preventDefault();
+          if (submitBtn.disabled || samples.busy) return;
           alertSlot.replaceChildren();
 
           const currentTodayIST = getTodayISTClient();
@@ -445,8 +470,8 @@ export function renderClaimSubmitView({ user, preselectedFarmId, resumeDraft, na
             }
           }
 
+          submitBtn.disabled = true;
           await persistDraftLocal();
-
           const fd = new FormData();
           fd.set('id', requestUuid);
           fd.set('farm_id', farmSelect.value);
@@ -465,7 +490,6 @@ export function renderClaimSubmitView({ user, preselectedFarmId, resumeDraft, na
             fd.set(`photo_${dir}`, fileObj);
           }
 
-          submitBtn.disabled = true;
           submitBtn.textContent = 'Submitting...';
           submitStatus.textContent = 'Uploading evidence and waiting for server receipt...';
 
@@ -493,7 +517,7 @@ export function renderClaimSubmitView({ user, preselectedFarmId, resumeDraft, na
       el(
         'section',
         { className: 'card' },
-        el('h2', {}, '1. Incident details'),
+        el('h2', {}, el('span',{className:'step'},'1'), 'Incident details'),
         el(
           'div',
           { className: 'form-grid' },
@@ -502,19 +526,19 @@ export function renderClaimSubmitView({ user, preselectedFarmId, resumeDraft, na
           el('div', { className: 'field' }, el('label', { for: 'claim-cause' }, 'Cause of damage'), causeSelect)
         ),
         el('div', { className: 'field' }, el('label', { for: 'claim-desc' }, 'Notes (optional)'), descInput),
-        el('div', { className: 'btn-row' }, gpsBtn),
+        el('div', { className: 'btn-row' }, gpsBtn, sampleGpsBtn),
         gpsSummary
       ),
       el(
         'section',
         { className: 'card' },
-        el('h2', {}, '2. Retake the same four views'),
+        el('h2', {}, el('span',{className:'step'},'2'), 'Retake the same four views'),
         el(
           'p',
           { className: 'helper-note' },
           'Return to the same standing point and framing shown in each reference photo above. All four directions (North, East, South, West) are required.'
         ),
-        slotsGrid
+        samples.bar, slotsGrid
       ),
       pairedPreviewSection,
       el(

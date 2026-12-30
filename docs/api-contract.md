@@ -123,5 +123,12 @@ All endpoints live under `/api` on the same origin as the frontend. Every respon
 
 ### `POST /api/claims/{id}/analyze`
 - **Auth:** `officer` only
-- **Body (JSON):** `{ "consent": true }`
-- **Validation:** Rejects `400` unless `consent === true`. Reads `DEEPSEEK_API_KEY` from Worker secret, calls DeepSeek with the 4 latest reference/claim pairs + `crop` + `cause`, validates response against strict JSON schema, stores in `claim_checks` (`ai`). Missing key/timeout/invalid schema returns `200`/`503` gracefully with `state: "unavailable"` stored/returned without blocking review.
+- **Body (JSON):** `{ "consent": true, "provider": "Gemini" }`
+- The officer claim detail includes `ai_configured` and `ai_provider`. Confirm the displayed provider with explicit consent. Missing consent returns 400. A changed recipient returns 409 before photo access. Legacy requests without `provider` consent only to DeepSeek.
+- The Worker sends four pairs, crop and cause to the selected provider. A current comparison is reused. Invalid JSON, quota errors or unavailable providers leave manual review enabled.
+- The result includes `observations.cause_match` and `observations.signs_by_direction`. The Worker derives `notes_match` locally and the weather check returns `agreement`. Ratings are `strong`, `partial`, `weak` or `unclear`. The officer queue and detail expose these levels in `claim.review.signals` independently of workflow status.
+
+### `POST /api/claims/{id}/web-search`
+
+- An officer supplies `{"consent":true,"provider":"Scrappa"}` using the current `web_provider` from officer detail. The alternative is `Google Cloud Vision`. Missing consent returns 400, a changed provider returns 409 and missing configuration returns 503.
+- The Worker sends only the latest damage images directly to the named service, with no policy, notes or storage URLs. Scrappa processes the photos through Google Lens. Results reside under `checks.duplicate.payload.web` for officers only. A possible copy sets `web.state` to `flagged`. Similar images are ignored. Unavailable views remain retryable. Unchanged successful searches are cached and replacement evidence invalidates the check.

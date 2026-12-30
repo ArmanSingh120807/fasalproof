@@ -98,17 +98,26 @@ export async function handleLogin(request, env) {
     return jsonError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
   }
 
+  // A portal selection can restrict sign-in. Only the database assigns a role.
+  if (body.portal === 'officer' && user.role !== 'officer') {
+    return jsonError(403, 'OFFICER_REQUIRED', 'This is a farmer account. Enter your officer email and password.');
+  }
   const rawToken = randomTokenHex(32);
   const tokenHash = await sha256Hex(rawToken);
   const sessionId = crypto.randomUUID();
   const now = new Date();
   const expiresAt = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000).toISOString();
 
-  await env.DB.prepare(
+  const create = env.DB.prepare(
     'INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)'
-  )
-    .bind(sessionId, user.id, tokenHash, expiresAt, now.toISOString())
-    .run();
+  ).bind(sessionId, user.id, tokenHash, expiresAt, now.toISOString());
+  const previous = parseCookies(request.headers.get('Cookie'))[SESSION_COOKIE_NAME];
+  if (previous) {
+    const remove = env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256Hex(previous));
+    await env.DB.batch([remove, create]);
+  } else {
+    await create.run();
+  }
 
   return jsonOk(
     {

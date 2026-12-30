@@ -156,11 +156,11 @@ async function main() {
       }
 
       const farmerAEmail = 'ravi.farmer@fasalproof.demo';
-      const farmerAPass = 'FasalDemoFarmerA#2026';
+      const farmerAPass = process.env.TEST_FARMER_PASSWORD || process.env.SEED_FARMER_A_PASSWORD;
       const farmerBEmail = 'meena.farmer@fasalproof.demo';
-      const farmerBPass = 'FasalDemoFarmerB#2026';
+      const farmerBPass = process.env.TEST_FARMER_PASSWORD || process.env.SEED_FARMER_B_PASSWORD;
       const officerEmail = 'anita.officer@fasalproof.demo';
-      const officerPass = 'FasalDemoOfficer#2026';
+      const officerPass = process.env.TEST_OFFICER_PASSWORD || process.env.SEED_OFFICER_PASSWORD;
 
       // 1. Check Login across all 5 viewports
       for (const vp of VIEWPORTS) {
@@ -174,11 +174,11 @@ async function main() {
       await page.waitForSelector('h2:has-text("Register your first farm")');
       await checkLayoutAndA11y(page, 'farmer-empty-360');
       await page.click('button:has-text("Sign out")');
-      await page.waitForSelector('h1:has-text("Sign in to FasalProof")');
+      await page.waitForSelector('#login-email');
 
       // 3. Farmer A Dashboard & Claim Interrupted Upload + IndexedDB Restore + Same-UUID Retry
       await signIn(page, farmerAEmail, farmerAPass);
-      await page.waitForSelector('h1:has-text("Farmer dashboard")');
+      await page.waitForSelector('.eyebrow:has-text("Farmer dashboard")');
       for (const vp of VIEWPORTS) {
         await page.setViewportSize({ width: vp.width, height: vp.height });
         await checkLayoutAndA11y(page, `farmer-dashboard-${vp.name}`);
@@ -196,7 +196,7 @@ async function main() {
       await page.fill('#farm-lat', '19.87');
       await page.fill('#farm-lng', '75.34');
       await page.click('button:has-text("Back to dashboard")');
-      await page.waitForSelector('h1:has-text("Farmer dashboard")');
+      await page.waitForSelector('.eyebrow:has-text("Farmer dashboard")');
 
       // Test interrupted upload -> IndexedDB restore -> retry submit
       await page.click('button:has-text("Report damage")');
@@ -252,7 +252,7 @@ async function main() {
       }
 
       await page.click('button:has-text("Sign out")');
-      await page.waitForSelector('h1:has-text("Sign in to FasalProof")');
+      await page.waitForSelector('#login-email');
 
       // 4. Officer Queue & Review across Viewports + Zoom Modal + Missing Remark Validation
       await signIn(page, officerEmail, officerPass);
@@ -264,7 +264,7 @@ async function main() {
 
       await page.fill('#queue-search', newTrackingCode);
       await page.click('button:has-text("Apply filter")');
-      await page.click('button:has-text("Open & start review")');
+      await page.click('button:has-text("Open review")');
       await page.waitForSelector('h2:has-text("Photo-pair comparison")');
 
       for (const vp of VIEWPORTS) {

@@ -1,6 +1,8 @@
 import { checkBadge, el } from '../lib/ui.js';
+import { matchBadge, webSearchPanel } from './report-match.js';
 
-export function renderChecksPanel({ checks = {}, allowActions = false, onRetryWeather, onAnalyzeAi }) {
+export function renderChecksPanel({ checks = {}, allowActions = false, onRetryWeather, onAnalyzeAi,
+  provider = 'DeepSeek', configured = true, webProvider, evidencePairs, onSearchWeb }) {
   const location = checks.location || { state: 'pending', summary: 'Pending', payload: {} };
   const duplicate = checks.duplicate || { state: 'pending', summary: 'Pending', payload: {} };
   const weather = checks.weather || { state: 'pending', summary: 'Pending', payload: {} };
@@ -14,9 +16,17 @@ export function renderChecksPanel({ checks = {}, allowActions = false, onRetryWe
       className: 'btn btn-secondary btn-sm',
       onClick: async () => {
         if (!aiConsentBox.checked) return;
+        aiConsentBox.disabled = true;
         aiBtn.disabled = true;
         aiBtn.textContent = 'Running comparison...';
-        await onAnalyzeAi(true);
+        try {
+          await onAnalyzeAi(true);
+        } finally {
+          aiConsentBox.disabled = false;
+          aiConsentBox.checked = false;
+          aiBtn.textContent = 'Run AI comparison';
+          aiBtn.disabled = !aiConsentBox.checked;
+        }
       }
     },
     'Run AI comparison'
@@ -43,7 +53,8 @@ export function renderChecksPanel({ checks = {}, allowActions = false, onRetryWe
     );
 
   const weatherDays = weather.payload?.days || [];
-  const aiObs = ai.payload?.observations || null;
+  const aiObs = ai.state === 'available' ? ai.payload?.observations : null;
+  const source = aiObs ? (ai.payload.provider || 'DeepSeek') : provider;
 
   return el(
     'section',
@@ -83,7 +94,8 @@ export function renderChecksPanel({ checks = {}, allowActions = false, onRetryWe
               { style: 'margin:0; padding-left:18px; font-size:0.84rem;' },
               duplicate.payload.matches.map((m) => el('li', {}, m.message))
             )
-          : null
+          : null,
+        allowActions ? webSearchPanel(duplicate,webProvider,onSearchWeb,evidencePairs) : null
       ),
       // 3. Weather context
       el(
@@ -91,6 +103,9 @@ export function renderChecksPanel({ checks = {}, allowActions = false, onRetryWe
         { className: 'check-card' },
         el('div', { className: 'check-head' }, el('strong', {}, 'Weather (Open-Meteo)'), checkBadge(weather.state)),
         el('p', { style: 'margin:0 0 6px; font-size:0.9rem;' }, weather.summary),
+        weather.payload?.agreement && el('div',{className:'weather-assessment'},
+          matchBadge(weather.payload.agreement.level,'Weather support'),
+          el('p',{},weather.payload.agreement.summary)),
         weatherDays.length > 0
           ? el(
               'table',
@@ -123,16 +138,20 @@ export function renderChecksPanel({ checks = {}, allowActions = false, onRetryWe
               )
             )
           : null,
-        onRetryWeather && (weather.state === 'unavailable' || weather.state === 'pending')
+        onRetryWeather && (weather.state !== 'available' || !weather.payload?.agreement || weather.payload.agreement.retry)
           ? el('div', { className: 'btn-row' }, retryWeatherBtn)
           : null
       ),
       // 4. Optional AI
       el(
         'article',
-        { className: 'check-card' },
-        el('div', { className: 'check-head' }, el('strong', {}, 'Optional AI comparison'), checkBadge(ai.state)),
-        el('p', { style: 'margin:0 0 6px; font-size:0.9rem;' }, ai.summary),
+        { className: 'check-card check-ai', tabIndex: -1 },
+        el('div', { className: 'check-head' }, el('strong', {},
+          aiObs || (configured && allowActions) ? source + ' photo comparison' : 'AI photo comparison'), checkBadge(ai.state)),
+        el('p', { style: 'margin:0 0 6px; font-size:0.9rem;' },
+          allowActions && !configured && !aiObs
+            ? 'Comparison is offline. Add a Gemini or DeepSeek key on the server to enable it. You can still review every photo.'
+            : ai.summary),
         aiObs
           ? el(
               'div',
@@ -149,7 +168,7 @@ export function renderChecksPanel({ checks = {}, allowActions = false, onRetryWe
               el('p', { className: 'muted', style: 'margin:4px 0;' }, el('strong', {}, 'Limitations: '), aiObs.limitations)
             )
           : null,
-        allowActions && onAnalyzeAi
+        allowActions && configured && onAnalyzeAi && !aiObs?.cause_match
           ? el(
               'div',
               { style: 'margin-top:8px;' },
@@ -157,7 +176,8 @@ export function renderChecksPanel({ checks = {}, allowActions = false, onRetryWe
                 'label',
                 { className: 'checkbox-row', for: 'ai-consent-checkbox', style: 'font-size:0.84rem;' },
                 aiConsentBox,
-                el('span', {}, 'Consent to send only the 4 photo pairs, crop, and cause to DeepSeek for supporting observations.')
+                el('span', {}, 'I consent to sending the four photo pairs, crop and reported cause to ' + provider + ' for comparison. ',
+                  provider === 'Gemini' ? 'Use synthetic demo data only. Google may use free-tier inputs to improve its products.' : '')
               ),
               aiBtn
             )

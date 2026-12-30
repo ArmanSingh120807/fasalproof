@@ -47,6 +47,24 @@ describe('Authentication, Sessions & Role Enforcement', () => {
     expect(afterLogout.status).toBe(401);
   });
 
+  it('requires officer credentials and replaces the prior session only on successful sign-in', async () => {
+    const Cookie = await h.loginAs(h.users.farmerA);
+    const switchToOfficer = ({email,password}) => h.callApi('/api/auth/login',{
+      method:'POST',headers:{Cookie,'Content-Type':'application/json'},
+      body:JSON.stringify({email,password,portal:'officer'})
+    });
+    const wrongAccount = await switchToOfficer(h.users.farmerA);
+    expect(wrongAccount.status).toBe(403);
+    expect((await wrongAccount.json()).error.code).toBe('OFFICER_REQUIRED');
+    const me = () => h.callApi('/api/me',{headers:{Cookie}});
+    expect((await (await me()).json()).role).toBe('farmer');
+    const switched = await switchToOfficer(h.users.officer);
+    expect(switched.status).toBe(200);
+    expect((await me()).status).toBe(401);
+    const headers = {Cookie:switched.headers.get('Set-Cookie').split(';')[0]};
+    expect((await h.callApi('/api/claims?view=officer',{headers})).status).toBe(200);
+  });
+
   it('blocks a farmer from accessing officer queue or review actions even with client overrides', async () => {
     const farmerCookie = await h.loginAs(h.users.farmerA);
 

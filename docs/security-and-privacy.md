@@ -1,5 +1,7 @@
 # FasalProof — Security and Privacy Threat Model
 
+Optional public image search requires a separate, provider-specific officer confirmation. Store `SCRAPPA_API_KEY` or `GOOGLE_VISION_API_KEY` in Worker secrets and the ignored local environment only. Use synthetic photos for the demo. The service receives photo bytes which may contain metadata. The Worker never creates public evidence URLs or fetches suggested links. Only source domains and per-view outcomes are retained alongside the consent record. Manual Lens upload is a separate user action. Keep downloaded photos off shared devices.
+
 ## 1. Cross-Farmer Access (IDOR Prevention)
 - **Threat:** Farmer A guesses Farmer B's farm UUID, claim UUID, or evidence UUID (`GET /api/farms/{id}`, `GET /api/claims/{id}`, `GET /api/evidence/{id}`, `POST /api/claims` with another farmer's `farm_id`).
 - **Control:** Every farm, claim, and evidence query joins/checks `farmer_id === session.user.id` when `session.user.role === 'farmer'`. Unauthorized access returns `403 Forbidden`.
@@ -28,4 +30,4 @@
 - **Control:** Duplicate check output stores and returns only a privacy-safe boolean/state (`flagged` vs `none_found`) and category (`same_farm_reference`, `same_claim_other_direction`, `earlier_submission_match`) with zero cross-farmer IDs, tracking codes, names, or image links.
 
 ## 7. Secrets, AI Privacy & Logging
-- **Control:** `DEEPSEEK_API_KEY` is stored solely in Cloudflare Worker secrets (`.dev.vars` locally, gitignored). It is never exposed to Vite (`VITE_*` vars prohibited for secrets), browser bundles, API responses, or console logs. AI requests require explicit `consent=true` and send only the 4 photo pairs, `crop`, and `cause` (no email, phone, user ID, or policy ref). Logs redact cookies, tokens, passwords, and API keys.
+- **Control:** Each provider key (`GEMINI_API_KEY` or `DEEPSEEK_API_KEY`) is stored solely in Cloudflare Worker secrets (`.dev.vars` locally, gitignored). It is never exposed to Vite (`VITE_*` vars prohibited for secrets), browser bundles, API responses, or console logs. AI requests require explicit `consent=true` for the displayed recipient and send only the 4 photo pairs, `crop`, and `cause` (no email, phone, user ID, or policy ref). Logs redact cookies, tokens, passwords, and API keys.

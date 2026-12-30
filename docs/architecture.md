@@ -8,7 +8,7 @@ FasalProof is an evidence-consistency and human-review MVP built strictly on the
 - **Object Storage:** Private Cloudflare R2 (`EVIDENCE_BUCKET` binding) with zero public bucket access.
 - **External Services (Server-Side Only):**
   - Open-Meteo Archive/Forecast API (weather context in `Asia/Kolkata`, non-blocking).
-  - DeepSeek Vision/Chat API via `DEEPSEEK_API_KEY` Worker secret (optional, consent-gated, non-blocking).
+  - Gemini or DeepSeek via a Worker secret (optional, consent-gated, non-blocking).
 
 ## 2. Text Architecture Diagram
 
@@ -37,7 +37,7 @@ FasalProof is an evidence-consistency and human-review MVP built strictly on the
 | Cloudflare D1 |       | Private R2 Bucket |    | External APIs    |
 | (env.DB)      |       | (EVIDENCE_BUCKET) |    | (Non-blocking)   |
 | - users       |       | - No public URL   |    | - Open-Meteo     |
-| - sessions    |       | - Keys hidden     |    | - DeepSeek API   |
+| - sessions    |       | - Keys hidden     |    | - AI comparison  |
 | - farms       |       |   from browser    |    |   (secret key +  |
 | - claims      |       +-------------------+    |    consent=true) |
 | - evidence    |                                +------------------+
@@ -89,4 +89,4 @@ FasalProof is an evidence-consistency and human-review MVP built strictly on the
 ## 4. Trust Boundaries
 1. **Browser <-> Worker:** Untrusted input boundary. All form fields, coordinates, dates, directions, MIME types, file sizes, and cookies are validated in the Worker.
 2. **Worker <-> D1 / R2:** Trusted internal bindings inside Cloudflare Worker runtime. All SQL uses parameterized `.bind(...)` queries.
-3. **Worker <-> External APIs (Open-Meteo, DeepSeek):** Untrusted external network boundary. Enforced timeouts (`AbortSignal.timeout`), strict JSON schema validation, secret isolation (`DEEPSEEK_API_KEY`), and graceful degradation to `unavailable`.
+3. **Worker <-> External APIs (Open-Meteo, Gemini, DeepSeek):** Untrusted external network boundary. Enforced timeouts (`AbortSignal.timeout`), strict JSON schema validation, secret isolation (`GEMINI_API_KEY` or `DEEPSEEK_API_KEY`), and graceful degradation to `unavailable`.

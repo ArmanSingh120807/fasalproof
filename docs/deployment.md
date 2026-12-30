@@ -12,7 +12,7 @@ This guide covers deploying FasalProof onto **Cloudflare Workers (with Static As
    ```bash
    npx wrangler d1 create fasalproof-db
    ```
-   Copy the returned `database_id` into `wrangler.jsonc` under `d1_databases[0].database_id`.
+   Set `d1_databases[0].database_id` in `wrangler.jsonc` to the returned ID. Skip creation for the configured cloud database. The all-zero `preview_database_id` preserves the original Wrangler local database. Use `--local` for localhost and `--remote` for the hosted database. Avoid `--preview` and `dev --remote` with this local-only preview ID.
 
 2. **Create private R2 bucket:**
    ```bash
@@ -26,11 +26,11 @@ This guide covers deploying FasalProof onto **Cloudflare Workers (with Static As
    ```
 
 ## 3. Secrets & Configuration
-- **Optional DeepSeek AI key:** Set via Wrangler secret (never commit to `wrangler.jsonc` or `.dev.vars`):
+- Set the Gemini Worker secret for the hosted demo. Paste the key only into the secret prompt. Local `.dev.vars` entries do not deploy.
   ```bash
-  npx wrangler secret put DEEPSEEK_API_KEY
+  npx wrangler secret put GEMINI_API_KEY
   ```
-  If omitted, optional AI comparison gracefully reports `AI unavailable` while leaving manual review fully operational.
+  Use only fictional data with Gemini. For DeepSeek instead, leave the Gemini secret unset and add `DEEPSEEK_API_KEY`. Manual review remains available without a key.
 - **Account seeding:** Do **not** seed production with default demo passwords. Provision production/demo accounts using explicit environment secrets or an isolated admin seed run.
 
 ## 4. Deploy Worker & Assets
@@ -46,7 +46,7 @@ npx wrangler deploy
 
 ## 6. Deployment Readiness Checklist
 - [ ] R2 bucket `fasalproof-evidence-private` has no public URL or custom domain.
-- [ ] `DEEPSEEK_API_KEY` is stored only as a Worker secret (or omitted).
+- [ ] Hosted AI keys are stored only as Worker secrets.
 - [ ] `.dev.vars` is excluded from source control (`.gitignore`).
 - [ ] `npm test`, `npm run build`, and `npm run lint` pass cleanly.
 - [ ] Controlled demo accounts use non-default passwords and synthetic data only.

@@ -19,6 +19,9 @@ describe('MVP Security & Non-Goal Safety Audit', () => {
     for (const file of frontendFiles) {
       const content = readFileSync(file, 'utf8');
       expect(content).not.toContain('DEEPSEEK_API_KEY');
+      expect(content).not.toContain('GEMINI_API_KEY');
+      expect(content).not.toContain('GOOGLE_VISION_API_KEY');
+      expect(content).not.toContain('SCRAPPA_API_KEY');
       expect(content).not.toContain('SEED_OFFICER_PASSWORD');
       expect(content).not.toContain('r2_key');
     }
@@ -28,6 +31,9 @@ describe('MVP Security & Non-Goal Safety Audit', () => {
     for (const file of distFiles) {
       const content = readFileSync(file, 'utf8');
       expect(content).not.toContain('DEEPSEEK_API_KEY');
+      expect(content).not.toContain('GEMINI_API_KEY');
+      expect(content).not.toContain('GOOGLE_VISION_API_KEY');
+      expect(content).not.toContain('SCRAPPA_API_KEY');
       expect(content).not.toContain('r2_key');
     }
   });

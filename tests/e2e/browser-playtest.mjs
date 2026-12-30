@@ -123,13 +123,13 @@ async function main() {
       }
 
       const farmerEmail = process.env.TEST_FARMER_EMAIL || 'ravi.farmer@fasalproof.demo';
-      const farmerPass = process.env.TEST_FARMER_PASSWORD || 'FasalDemoFarmerA#2026';
+      const farmerPass = process.env.TEST_FARMER_PASSWORD || process.env.SEED_FARMER_A_PASSWORD;
       const officerEmail = process.env.TEST_OFFICER_EMAIL || 'anita.officer@fasalproof.demo';
-      const officerPass = process.env.TEST_OFFICER_PASSWORD || 'FasalDemoOfficer#2026';
+      const officerPass = process.env.TEST_OFFICER_PASSWORD || process.env.SEED_OFFICER_PASSWORD;
 
       // --- A. Farmer Mobile Journey (390px) ---
       await signIn(page, farmerEmail, farmerPass);
-      await page.waitForSelector('h1:has-text("Farmer dashboard")');
+      await page.waitForSelector('.eyebrow:has-text("Farmer dashboard")');
       await page.screenshot({ path: resolve(SCREENSHOT_DIR, '01-farmer-dashboard-mobile.png'), fullPage: true });
 
       // Navigate to Register farm
@@ -150,7 +150,7 @@ async function main() {
       await page.screenshot({ path: resolve(SCREENSHOT_DIR, '02-farm-register-mobile.png'), fullPage: true });
 
       await page.click('button:has-text("Save farm & reference photos")');
-      await page.waitForSelector('h1:has-text("Farmer dashboard")');
+      await page.waitForSelector('.eyebrow:has-text("Farmer dashboard")');
       await page.waitForSelector('strong:has-text("Playtest Soy Field")');
 
       // Start Damage Claim
@@ -174,7 +174,7 @@ async function main() {
       await page.screenshot({ path: resolve(SCREENSHOT_DIR, '04-claim-receipt-mobile.png'), fullPage: true });
 
       await page.click('button:has-text("Sign out")');
-      await page.waitForSelector('h1:has-text("Sign in to FasalProof")');
+      await page.waitForSelector('#login-email');
 
       // --- B. Officer Desktop Journey (1280px) ---
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -185,7 +185,7 @@ async function main() {
       await page.waitForSelector(`span.tracking-code:has-text("${trackingCode}")`);
       await page.screenshot({ path: resolve(SCREENSHOT_DIR, '05-officer-queue-desktop.png'), fullPage: true });
 
-      await page.click('button:has-text("Open & start review")');
+      await page.click('button:has-text("Open review")');
       await page.waitForSelector('h2:has-text("Photo-pair comparison")');
       await page.fill('#officer-remark', 'Opening desk review of four pairs.');
       await page.click('button:has-text("Start review")');
@@ -199,12 +199,12 @@ async function main() {
       await page.waitForSelector('.page-head span.chip:has-text("Evidence requested")');
 
       await page.click('button:has-text("Sign out")');
-      await page.waitForSelector('h1:has-text("Sign in to FasalProof")');
+      await page.waitForSelector('#login-email');
 
       // --- Farmer replaces East on mobile ---
       await page.setViewportSize({ width: 390, height: 844 });
       await signIn(page, farmerEmail, farmerPass);
-      await page.waitForSelector('h1:has-text("Farmer dashboard")');
+      await page.waitForSelector('.eyebrow:has-text("Farmer dashboard")');
       await page.click('button:has-text("Upload requested view")');
       await page.waitForSelector('h2:has-text("Action needed: Officer requested clearer evidence")');
       await page.setInputFiles('#replace-East', imgs.repE);
@@ -214,7 +214,7 @@ async function main() {
       await page.waitForSelector('.page-head span.chip:has-text("Under review")');
 
       await page.click('button:has-text("Sign out")');
-      await page.waitForSelector('h1:has-text("Sign in to FasalProof")');
+      await page.waitForSelector('#login-email');
 
       // --- Officer recommends approval on desktop ---
       await page.setViewportSize({ width: 1280, height: 800 });

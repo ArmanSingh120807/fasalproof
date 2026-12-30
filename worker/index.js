@@ -4,6 +4,7 @@ import { jsonError, jsonOk } from './lib/http.js';
 import { isValidUuid } from './lib/validation.js';
 import {
   handleAnalyzeClaim,
+  handleWebSearch,
   handleCreateClaim,
   handleGetClaim,
   handleListClaims,
@@ -11,7 +12,7 @@ import {
   handleRetryWeather,
   handleReviewClaim
 } from './routes/claims.js';
-import { handleCreateFarm, handleGetFarm, handleListFarms } from './routes/farms.js';
+import { handleCreateFarm, handleGetFarm, handleListFarms, downloadPolicy } from './routes/farms.js';
 
 export default {
   async fetch(request, env) {
@@ -47,6 +48,11 @@ export default {
       return jsonError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed.');
     }
 
+    const policy = pathname.match(/^\/api\/farms\/([^/]+)\/policy$/);
+    if (policy && method === 'GET') {
+      const auth = await requireAuth(request, env, ['farmer', 'officer']);
+      return auth.error || downloadPolicy(env, auth.user, policy[1]);
+    }
     const farmMatch = pathname.match(/^\/api\/farms\/([^/]+)$/);
     if (farmMatch) {
       const auth = await requireAuth(request, env, ['farmer']);
@@ -63,7 +69,7 @@ export default {
       return jsonError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed.');
     }
 
-    const claimActionMatch = pathname.match(/^\/api\/claims\/([^/]+)\/(evidence|review|weather|analyze)$/);
+    const claimActionMatch = pathname.match(/^\/api\/claims\/([^/]+)\/(evidence|review|weather|analyze|web-search)$/);
     if (claimActionMatch) {
       const auth = await requireAuth(request, env, ['farmer', 'officer']);
       if (auth.error) return auth.error;
@@ -75,6 +81,7 @@ export default {
       if (action === 'review') return handleReviewClaim(request, env, auth.user, claimId);
       if (action === 'weather') return handleRetryWeather(env, auth.user, claimId);
       if (action === 'analyze') return handleAnalyzeClaim(request, env, auth.user, claimId);
+      if (action === 'web-search') return handleWebSearch(request, env, auth.user, claimId);
     }
 
     const claimMatch = pathname.match(/^\/api\/claims\/([^/]+)$/);

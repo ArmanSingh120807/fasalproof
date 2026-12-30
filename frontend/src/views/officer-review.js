@@ -1,5 +1,8 @@
 import { DIRECTIONS } from '../../../shared/constants.js';
+import { icon } from '../lib/symbols.js';
 import { renderChecksPanel } from '../components/checks-panel.js';
+import { evidenceRating } from '../components/evidence-rating.js';
+import { reportSummary } from '../components/report-match.js';
 import { api } from '../lib/api.js';
 import {
   alertBanner,
@@ -66,6 +69,22 @@ export function renderOfficerReviewView({ claimId, navigate }) {
     );
 
     container.appendChild(alertSlot);
+    const plan = claim.review;
+    const doc = claim.farm.policy_document;
+    if (plan) container.appendChild(el('section',{className:'card briefing'},
+      el('h2',{},icon('ScanLine',23),'Review brief',el('span',{className:'priority p'+plan.rank},plan.label)),
+      evidenceRating(plan),
+      reportSummary(claim,checks),
+      el('strong',{},plan.action),
+      el('div',{className:'muted'},[...plan.reasons,...plan.notes].filter(v=>v!==plan.action).join(' · ')),
+      el('p',{},[claim.farm.policy_ref, doc?.plot && 'Plot '+doc.plot, doc?.season].filter(Boolean).join(' · '),
+        doc && el('a',{href:doc.url,download:'farm-policy.pdf'},' Download submitted PDF')),
+      el('div',{className:'muted'},'Queue priority is based on follow-up time and evidence checks. Confirm the details before taking action.'),
+      el('div',{className:'btn-row'},el('button',{type:'button',className:'btn btn-secondary btn-sm',onClick:()=>{
+        const panel = container.querySelector('.check-ai');
+        panel.focus({preventScroll:true});
+        panel.scrollIntoView({block:'center'});
+      }}, checks.ai?.state === 'available' && checks.ai.payload?.observations?.cause_match ? 'View AI observations' : 'Go to photo comparison'))));
 
     // 1. Photo pairs
     container.appendChild(
@@ -82,6 +101,20 @@ export function renderOfficerReviewView({ claimId, navigate }) {
       renderChecksPanel({
         checks,
         allowActions: true,
+        provider: data.ai_provider,
+        configured: data.ai_configured,
+        webProvider:data.web_provider,
+        evidencePairs:evidence_pairs,
+        onSearchWeb:async()=>{
+          try {
+            const {web} = await api.searchWeb(claim.id,data.web_provider);
+            await load(alertBanner(web.incomplete?'warning':'info','Web search updated',
+              web.incomplete ? 'Some views were unavailable. Review the results under Repeated files.' : 'See matching domains under Repeated files.'));
+          } catch (err) {
+            alertSlot.replaceChildren(alertBanner('error','Search unavailable',err.message));
+          }
+          container.querySelector('.web-search')?.scrollIntoView({block:'center'});
+        },
         onRetryWeather: async () => {
           try {
             await api.retryWeather(claim.id);
@@ -92,7 +125,7 @@ export function renderOfficerReviewView({ claimId, navigate }) {
         },
         onAnalyzeAi: async (consent) => {
           try {
-            const res = await api.analyzeClaim(claim.id, consent);
+            const res = await api.analyzeClaim(claim.id, consent, data.ai_provider);
             await load(
               alertBanner(
                 res.check.state === 'available' ? 'success' : 'warning',
@@ -100,6 +133,7 @@ export function renderOfficerReviewView({ claimId, navigate }) {
                 res.check.summary
               )
             );
+            container.querySelector('.match-panel')?.scrollIntoView({block:'start'});
           } catch (err) {
             alertSlot.replaceChildren(alertBanner('error', 'AI comparison error', err.message));
           }

@@ -49,11 +49,11 @@ export async function apiFetch(path, options = {}) {
 
 export const api = {
   getMe: () => apiFetch('/api/me'),
-  login: (email, password) =>
+  login: (email, password, portal) =>
     apiFetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password })
+      body: JSON.stringify({ email, password, portal })
     }),
   logout: () => apiFetch('/api/auth/logout', { method: 'POST' }),
   listFarms: () => apiFetch('/api/farms'),
@@ -82,10 +82,14 @@ export const api = {
     }),
   retryWeather: (id) =>
     apiFetch(`/api/claims/${encodeURIComponent(id)}/weather`, { method: 'POST' }),
-  analyzeClaim: (id, consent) =>
+  searchWeb: (id,provider) => apiFetch(`/api/claims/${encodeURIComponent(id)}/web-search`,{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({consent:true,provider})
+  }),
+  analyzeClaim: (id, consent, provider) =>
     apiFetch(`/api/claims/${encodeURIComponent(id)}/analyze`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ consent })
+      body: JSON.stringify({ consent, provider })
     })
 };

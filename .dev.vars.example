@@ -1,6 +1,10 @@
 # Copy this file to .dev.vars for local Cloudflare Worker development.
 # Never commit .dev.vars or real secrets/credentials.
 
+# Optional officer comparison. A Gemini key takes precedence. Use synthetic data only.
+GEMINI_API_KEY=
+# Optional Cloud Vision Web Detection. Restrict this separate key to the Vision API.
+GOOGLE_VISION_API_KEY=
 # Optional: DeepSeek API key for consent-gated AI comparison (Prompt 10)
 # DEEPSEEK_API_KEY=replace-with-your-deepseek-key
 
@@ -19,3 +23,6 @@ SEED_OFFICER_PASSWORD=replace-with-local-dev-password
 
 # Shared local dev password for the 8 additional synthetic demo farmers (seed-demo-farmers.mjs)
 SEED_DEMO_FARMER_PASSWORD=replace-with-local-dev-password
+
+# Optional direct image upload for exact matches through Scrappa. Takes precedence over Cloud Vision.
+SCRAPPA_API_KEY=

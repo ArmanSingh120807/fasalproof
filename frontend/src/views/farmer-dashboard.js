@@ -1,4 +1,5 @@
 import { api } from '../lib/api.js';
+import { icon } from '../lib/symbols.js';
 import { loadClaimDraft, clearClaimDraft } from '../lib/drafts.js';
 import {
   alertBanner,
@@ -49,8 +50,10 @@ export function renderFarmerDashboard({ user, navigate }) {
     container.appendChild(
       el(
         'div',
-        { className: 'page-head' },
-        el('div', {}, el('h1', {}, 'Farmer dashboard'), el('p', { className: 'muted' }, `Signed in as ${user.name}`)),
+        { className: 'page-head meadow' },
+        el('div', {}, el('span',{className:'eyebrow'}, 'Farmer dashboard'),
+          el('h1', {}, 'Welcome, ' + user.name.split(' ')[0]),
+          el('p', {}, farms.length ? 'Your farms and damage reports in one place.' : 'Start with your policy and four field photos.')),
         el(
           'div',
           { className: 'btn-row', style: 'margin-top:0;' },
@@ -58,10 +61,10 @@ export function renderFarmerDashboard({ user, navigate }) {
             'button',
             {
               type: 'button',
-              className: 'btn btn-secondary',
+              className: farms.length ? 'btn btn-secondary' : 'btn btn-primary',
               onClick: () => navigate('/farms/new')
             },
-            'Register farm'
+            icon('MapPinned'), 'Register farm'
           ),
           farms.length > 0
             ? el(
@@ -71,7 +74,7 @@ export function renderFarmerDashboard({ user, navigate }) {
                   className: 'btn btn-primary',
                   onClick: () => navigate('/claims/new')
                 },
-                'Report damage'
+                icon('CloudRain'), 'Report damage'
               )
             : null
         )
@@ -123,10 +126,10 @@ export function renderFarmerDashboard({ user, navigate }) {
       el(
         'section',
         { className: 'stats-grid', 'aria-label': 'Summary counts' },
-        statCard(farms.length, 'Registered farms'),
-        statCard(claims.length, 'Total claims'),
-        statCard(needsAction, 'Needs action'),
-        statCard(reviewed, 'Reviewed')
+        statCard(farms.length, 'Registered farms','Sprout'),
+        statCard(claims.length, 'Total claims','FileText'),
+        statCard(needsAction, 'Needs action','Clock3'),
+        statCard(reviewed, 'Reviewed','CircleCheck')
       )
     );
 
@@ -263,10 +266,11 @@ export function renderFarmerDashboard({ user, navigate }) {
   return container;
 }
 
-function statCard(value, label) {
+function statCard(value, label, symbol) {
   return el(
     'div',
     { className: 'stat-card' },
+    icon(symbol,22),
     el('div', { className: 'stat-value' }, String(value)),
     el('div', { className: 'stat-label' }, label)
   );

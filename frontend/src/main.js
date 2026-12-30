@@ -1,4 +1,7 @@
 import { api, setSessionExpiredHandler } from './lib/api.js';
+import '@fontsource-variable/manrope';
+import { icon } from './lib/symbols.js';
+import './styles/portal.css';
 import { alertBanner, el } from './lib/ui.js';
 import { renderClaimDetailView } from './views/claim-detail.js';
 import { renderClaimSubmitView } from './views/claim-submit.js';
@@ -13,58 +16,86 @@ const appRoot = document.getElementById('app');
 
 let currentUser = null;
 let sessionExpiredFlag = false;
+let workspaceMode = 'farmer';
 
 function navigate(path) {
   if (window.location.pathname + window.location.search !== path) {
     window.history.pushState({}, '', path);
   }
   renderRoute();
+  window.scrollTo(0, 0);
 }
 
 window.addEventListener('popstate', () => renderRoute());
 
 setSessionExpiredHandler(() => {
+  const officer = currentUser?.role === 'officer' || isOfficerLink(new URL(window.location.href));
   currentUser = null;
   sessionExpiredFlag = true;
-  navigate('/login');
+  navigate(officer ? '/login?mode=officer' : '/login');
 });
 
-async function handleLogout() {
+async function handleLogout(nextMode = 'farmer') {
   try {
-    await api.logout();
+    if (currentUser) await api.logout();
   } catch {
-    // Ignore logout transport errors
+    appRoot.querySelector('main').prepend(alertBanner('error', 'Sign out failed', 'Check your connection and try again.'));
+    return;
   }
   currentUser = null;
   sessionExpiredFlag = false;
-  navigate('/login');
+  workspaceMode = nextMode;
+  window.sessionStorage.removeItem('fp_assisted');
+  navigate(nextMode === 'farmer' ? '/login' : `/login?mode=${encodeURIComponent(nextMode)}`);
 }
 
-function renderShell(contentNode) {
+function switchWorkspace(mode) {
+  if (mode === workspaceMode && currentUser) {
+    if (mode !== 'officer' && isOfficerLink(new URL(window.location.href))) navigate('/');
+    return;
+  }
+  handleLogout(mode);
+}
+
+function renderShell(contentNode, viewer = currentUser) {
   const path = window.location.pathname;
   const navButtons = [];
 
-  if (currentUser?.role === 'farmer') {
+  if (viewer?.role === 'farmer') {
     navButtons.push(
       navBtn('Dashboard', '/', path === '/'),
       navBtn('Register farm', '/farms/new', path === '/farms/new'),
       navBtn('Report damage', '/claims/new', path === '/claims/new')
     );
-  } else if (currentUser?.role === 'officer') {
+  } else if (viewer?.role === 'officer') {
     navButtons.push(
       navBtn('Review queue', '/officer', path === '/officer' || path === '/')
     );
   }
 
-  if (currentUser) {
+  if (viewer) {
     navButtons.push(
       el(
         'button',
-        { type: 'button', className: 'nav-btn', onClick: handleLogout },
+        { type: 'button', className: 'nav-btn sign-out', onClick: () => handleLogout() },
         'Sign out'
       )
     );
   }
+
+  const menu = el(
+    'details',
+    { className: 'workspace-menu' },
+    el('summary', { className: 'workspace-menu-trigger', title: 'Switch workspace', 'aria-label':'Switch workspace' }, icon('Menu',22)),
+    el(
+      'div',
+      { className: 'workspace-menu-panel' },
+      el('div', { className: 'workspace-menu-label' }, 'Switch workspace'),
+      el('button', { type: 'button', onClick: () => switchWorkspace('farmer') }, 'Farmer'),
+      el('button', { type: 'button', onClick: () => switchWorkspace('sahayak') }, 'Sahayak assisted filing'),
+      el('button', { type: 'button', onClick: () => switchWorkspace('officer') }, 'Officer review')
+    )
+  );
 
   const header = el(
     'header',
@@ -78,26 +109,41 @@ function renderShell(contentNode) {
         el(
           'a',
           {
-            href: currentUser?.role === 'officer' ? '/officer' : '/',
+            href: viewer?.role === 'officer' ? '/officer' : '/',
             className: 'brand-title',
             onClick: (e) => {
               e.preventDefault();
-              navigate(currentUser?.role === 'officer' ? '/officer' : '/');
+              navigate(viewer?.role === 'officer' ? '/officer' : '/');
             }
           },
-          'FasalProof'
+          el('span',{className:'brand-mark'}, icon('Sprout',24)), 'FasalProof'
         ),
-        currentUser ? el('span', { className: 'role-pill' }, currentUser.role) : null
+        viewer
+          ? el(
+              'span',
+              { className: 'role-pill' },
+              workspaceMode === 'sahayak' ? 'Sahayak • assisted' : viewer.role
+            )
+          : null
       ),
-      el('nav', { className: 'nav-bar', 'aria-label': 'Main navigation' }, navButtons)
+      el('nav', { className: 'nav-bar', 'aria-label': 'Main navigation' }, navButtons),
+      menu
     )
   );
 
-  const main = el('main', { className: 'shell' }, contentNode);
+  const modeNotice = viewer && workspaceMode === 'sahayak'
+    ? el(
+        'div',
+        { className: 'mode-notice' },
+        el('strong', {}, 'Sahayak assisted filing'),
+        ' You are helping a farmer complete the form. This local demo keeps the signed-in farmer as the record owner.'
+      )
+    : null;
+  const main = el('main', { className: 'shell' }, modeNotice, contentNode);
   const footer = el(
     'footer',
     { className: 'boundary-footer' },
-    'FasalProof MVP — Evidence-consistency and human-review demo. Does not prove legal land ownership, detect fraud with certainty, calculate crop-loss percentage, issue insurance, or approve payouts.'
+    icon('ShieldCheck',16), 'Demo only. FasalProof records evidence for human review. It cannot establish ownership, issue insurance, file with an insurer or approve payments.'
   );
 
   appRoot.replaceChildren(header, main, footer);
@@ -111,24 +157,35 @@ function navBtn(label, targetPath, isActive) {
       className: `nav-btn${isActive ? ' active' : ''}`,
       onClick: () => navigate(targetPath)
     },
-    label
+    icon(({ '/':'LayoutDashboard','/farms/new':'MapPinned','/claims/new':'CloudRain','/officer':'ListChecks' })[targetPath],17), label
   );
+}
+
+function isOfficerLink(url) {
+  return url.pathname === '/officer' || url.pathname.startsWith('/officer/') ||
+    (url.pathname === '/login' && url.searchParams.get('mode') === 'officer');
 }
 
 function renderRoute() {
   const url = new URL(window.location.href);
   const path = url.pathname;
 
-  if (!currentUser) {
+  const officer = isOfficerLink(url);
+  if (!currentUser || (officer && currentUser.role !== 'officer')) {
     renderShell(
       renderLoginView({
         sessionExpired: sessionExpiredFlag,
-        onSuccess: async (user) => {
+        switchingAccount: Boolean(currentUser),
+        initialMode: officer ? 'officer' : path === '/login' ? url.searchParams.get('mode') : 'farmer',
+        onSuccess: async (user, mode) => {
           sessionExpiredFlag = false;
           currentUser = user;
-          navigate(user.role === 'officer' ? '/officer' : '/');
+          workspaceMode = user.role === 'farmer' && mode === 'sahayak' ? 'sahayak' : user.role;
+          window.sessionStorage.setItem('fp_assisted', workspaceMode === 'sahayak' ? user.id : '');
+          const target = /^\/officer\/claims\/[^/]+$/.test(path) ? path : '/officer';
+          navigate(user.role === 'officer' ? target : '/');
         }
-      })
+      }), null
     );
     return;
   }
@@ -214,6 +271,8 @@ async function bootstrap() {
   renderShell(el('section', { className: 'card' }, el('p', {}, 'Connecting to FasalProof...')));
   try {
     currentUser = await api.getMe();
+    workspaceMode = currentUser.role === 'farmer' && window.sessionStorage.getItem('fp_assisted') === currentUser.id
+      ? 'sahayak' : currentUser.role;
   } catch (err) {
     if (err.status !== 401) {
       renderShell(

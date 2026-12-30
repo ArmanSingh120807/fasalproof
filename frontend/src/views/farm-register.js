@@ -4,6 +4,9 @@ import {
   MIN_FARM_AREA_ACRES
 } from '../../../shared/constants.js';
 import { api } from '../lib/api.js';
+import { readPolicy } from '../lib/policy.js';
+import { isSamplePhoto, samplePicker, samplePin, sampleLocationButton } from '../lib/presentation.js';
+import { icon } from '../lib/symbols.js';
 import { computeBlobSha256, resizeImageToJpeg } from '../lib/image.js';
 import { alertBanner, el } from '../lib/ui.js';
 
@@ -105,7 +108,81 @@ export function renderFarmRegisterView({ navigate }) {
     'Capture device GPS'
   );
 
-  const slotContainers = {};
+  const plot = el('input', { id: 'farm-plot', maxLength: 60 });
+  const season = el('input', { id: 'farm-season', maxLength: 60 });
+  const fields = { name: nameInput, village: villageInput, crop: cropInput, area: areaInput,
+    policy: policyInput, plot, season, lat: latInput, lng: lngInput };
+  const extra = el('div', { className: 'form-grid', hidden: true },
+    el('div', {className:'field'}, el('label',{for: 'farm-plot'},'Survey / plot number'), plot),
+    el('div', {className:'field'}, el('label',{for: 'farm-season'},'Crop season'), season));
+  const picker = el('input', {type:'file', accept:'application/pdf,.pdf', id:'policy-file', 'aria-label':'Policy PDF', className:'hidden-file'});
+  const fileMessage = el('div', {role:'status', className:'import-message'});
+  const sample = '/fasalproof-sample.pdf';
+  let policyFile = null;
+  let imported = {};
+  const sampleButton = el('button', { type:'button', className:'btn btn-secondary', onClick: () => importPdf() }, 'Try sample');
+  const uploadButton = el('button', {type:'button', className:'btn btn-primary', onClick: () => picker.click()}, icon('Upload',17), 'Upload PDF');
+  function removePdf() {
+    policyFile = null;
+    picker.value = '';
+    for (const [key, value] of Object.entries(imported)) {
+      if (fields[key].value === value) fields[key].value = '';
+    }
+    imported = {};
+    extra.hidden = true;
+    fileMessage.replaceChildren();
+  }
+  async function importPdf(file) {
+    removePdf();
+    sampleButton.disabled = uploadButton.disabled = submitBtn.disabled = true;
+    fileMessage.textContent = 'Reading policy on this device…';
+    try {
+      if (!file) {
+        const response = await fetch(sample);
+        if (!response.ok) throw new Error();
+        file = new File([await response.blob()], 'fasalproof-sample.pdf', {type:'application/pdf'});
+      }
+      const values = await readPolicy(file);
+      if (!container.isConnected) return;
+      policyFile = file;
+      extra.hidden = false;
+      if (!values.name && values.plot) values.name = 'Plot ' + values.plot;
+      if (!values.lat || !values.lng || latInput.value || lngInput.value) {
+        delete values.lat;
+        delete values.lng;
+      }
+      for (const [key, value] of Object.entries(values)) {
+        if (!fields[key].value) {
+          fields[key].value = value;
+          imported[key] = fields[key].value;
+        }
+      }
+      if (imported.lat || imported.lng) {
+        setSource('manual');
+        if (Number(imported.lat) === samplePin.lat && Number(imported.lng) === samplePin.lng) {
+          gpsStatusText.textContent = 'Sample location · Sunrise Farm · approximate coordinates';
+        }
+      }
+      const count = Object.keys(imported).length;
+      fileMessage.replaceChildren(icon('FileText'), el('span', {}, file.name,
+        count ? ' · ' + count + ' fields filled. Check the details below.' : ' · Enter any missing details below. Scans need manual entry.'),
+        el('button', {className:'link-btn', type:'button', onClick: removePdf}, 'Remove'));
+    } catch {
+      fileMessage.textContent = 'Could not read this file. Choose an unlocked PDF up to 5 MiB or enter the details below.';
+    } finally {
+      sampleButton.disabled = uploadButton.disabled = submitBtn.disabled = false;
+    }
+  }
+  picker.addEventListener('change', () => { if (picker.files[0]) importPdf(picker.files[0]); });
+  const policyPanel = el('section', { className:'card policy-panel' },
+    el('div',{className:'paper-symbol'},icon('FileText',29)),
+    el('div', {className:'policy-copy'}, el('h2',{},'Import your policy'),
+      el('p',{},'Fill in farm details from a PDF, or enter them below.'),
+      el('a',{href:sample,download:'fasalproof-sample.pdf'}, 'Download sample PDF'),
+      el('span',{className:'sample-note'},'Try sample fills in Sunrise Farm and its approximate location.')),
+    el('div',{className:'btn-row'}, picker, uploadButton, sampleButton), fileMessage);
+  const countLabel = el('span',{className:'counter',role:'status'},'0 of 4 added');
+  const samples = samplePicker('reference', photos);
   const slotsGrid = el(
     'div',
     { className: 'directions-grid' },
@@ -118,12 +195,10 @@ export function renderFarmRegisterView({ navigate }) {
         capture: 'environment'
       });
 
-      fileInput.addEventListener('change', async () => {
-        const file = fileInput.files?.[0];
-        if (!file) return;
+      async function attachPhoto(file, sample = false) {
         alertSlot.replaceChildren();
         try {
-          const resized = await resizeImageToJpeg(file, dir);
+          const resized = sample ? file : await resizeImageToJpeg(file, dir);
           const hash = await computeBlobSha256(resized);
           const duplicateDir = DIRECTIONS.find(
             (d) => d !== dir && photoHashes[d] && photoHashes[d] === hash
@@ -148,9 +223,14 @@ export function renderFarmRegisterView({ navigate }) {
           fileInput.value = '';
           alertSlot.replaceChildren(alertBanner('error', 'Photo error', err.message));
         }
+      }
+      fileInput.addEventListener('change', () => {
+        if (fileInput.files?.[0]) attachPhoto(fileInput.files[0]);
       });
 
       function renderSlotPreview(d) {
+        samples.sync();
+        countLabel.textContent = Object.values(photos).filter(Boolean).length + ' of 4 added';
         previewArea.replaceChildren();
         if (!photos[d]) return;
         previewArea.appendChild(
@@ -164,7 +244,7 @@ export function renderFarmRegisterView({ navigate }) {
               el(
                 'span',
                 { className: 'muted', style: 'font-size:0.82rem;' },
-                `${Math.round(photos[d].size / 1024)} KB JPEG`
+                isSamplePhoto(photos[d]) ? 'Demo photo' : `${Math.round(photos[d].size / 1024)} KB JPEG`
               ),
               el(
                 'button',
@@ -190,12 +270,12 @@ export function renderFarmRegisterView({ navigate }) {
       const card = el(
         'div',
         { className: 'photo-slot' },
-        el('div', { className: 'photo-slot-title' }, el('label', { for: `ref-file-${dir}` }, `${dir} view`)),
+        el('div', { className: 'photo-slot-title' }, icon('Camera'), el('label', { for: `ref-file-${dir}` }, `${dir} view`)),
         el('span', { className: 'muted', style: 'font-size:0.84rem;' }, `Face ${dir} with a fixed landmark (road, tree, or shed).`),
         fileInput,
+        samples.slot(dir,fileInput,file=>attachPhoto(file,true)),
         previewArea
       );
-      slotContainers[dir] = card;
       return card;
     })
   );
@@ -208,6 +288,7 @@ export function renderFarmRegisterView({ navigate }) {
     {
       onSubmit: async (e) => {
         e.preventDefault();
+        if (submitBtn.disabled || samples.busy) return;
         alertSlot.replaceChildren();
 
         const areaNum = Number(areaInput.value);
@@ -244,6 +325,11 @@ export function renderFarmRegisterView({ navigate }) {
         fd.set('lng', String(lngNum));
         fd.set('gps_source', gpsSource);
         if (policyInput.value.trim()) fd.set('policy', policyInput.value.trim());
+        if (policyFile) {
+          fd.set('policy_pdf', policyFile);
+          fd.set('plot', plot.value.trim());
+          fd.set('season', season.value.trim());
+        }
         for (const dir of DIRECTIONS) {
           fd.set(`photo_${dir}`, photos[dir]);
         }
@@ -272,11 +358,11 @@ export function renderFarmRegisterView({ navigate }) {
     el(
       'section',
       { className: 'card' },
-      el('h2', {}, '1. Farm details'),
+      el('h2', {}, el('span',{className:'step'},'1'), 'Farm details'),
       el(
         'p',
         { className: 'helper-note' },
-        'Farm registration creates a local evidence record only. It is not legal proof of land ownership.'
+        'Check the crop, area and map pin before saving. This record cannot establish land ownership.'
       ),
       el(
         'div',
@@ -284,28 +370,34 @@ export function renderFarmRegisterView({ navigate }) {
         el('div', { className: 'field' }, el('label', { for: 'farm-name' }, 'Farm name'), nameInput),
         el('div', { className: 'field' }, el('label', { for: 'farm-village' }, 'Village'), villageInput),
         el('div', { className: 'field' }, el('label', { for: 'farm-crop' }, 'Crop'), cropInput),
-        el('div', { className: 'field' }, el('label', { for: 'farm-area' }, 'Area (acres: 0.01 to 10,000)'), areaInput),
+        el('div', { className: 'field' }, el('label', { for: 'farm-area' }, 'Area (acres)'), areaInput),
         el('div', { className: 'field' }, el('label', { for: 'farm-policy' }, 'Policy reference (optional)'), policyInput)
       ),
+      extra,
       el(
         'div',
         { className: 'form-grid' },
         el('div', { className: 'field' }, el('label', { for: 'farm-lat' }, 'Latitude'), latInput),
         el('div', { className: 'field' }, el('label', { for: 'farm-lng' }, 'Longitude'), lngInput)
       ),
-      el('div', { className: 'btn-row' }, gpsBtn),
+      el('div', { className: 'btn-row' }, gpsBtn, sampleLocationButton(()=>{
+        latInput.value = samplePin.lat.toFixed(6);
+        lngInput.value = samplePin.lng.toFixed(6);
+        setSource('manual');
+        gpsStatusText.textContent = 'Sample location · Sunrise Farm · approximate coordinates';
+      })),
       gpsStatusText
     ),
     el(
       'section',
       { className: 'card' },
-      el('h2', {}, '2. Reference photos (North, East, South, West)'),
+      el('h2', {}, el('span',{className:'step'},'2'), 'Reference photos', countLabel),
       el(
         'p',
         { className: 'helper-note' },
         'Stand at one memorable spot. Face North, East, South, then West in turn and include fixed landmarks such as a road, shed, or tree. All four files must be distinct.'
       ),
-      slotsGrid,
+      samples.bar, slotsGrid,
       el('div', { className: 'btn-row', style: 'margin-top:16px;' }, submitBtn, progressText)
     )
   );
@@ -313,15 +405,13 @@ export function renderFarmRegisterView({ navigate }) {
   container.appendChild(
     el(
       'div',
-      { className: 'page-head' },
-      el('h1', {}, 'Register farm'),
-      el(
-        'button',
-        { type: 'button', className: 'btn btn-secondary btn-sm', onClick: () => navigate('/') },
-        'Back to dashboard'
-      )
+      { className: 'page-head meadow' },
+        el('div',{}, el('button',{type:'button',className:'link-btn',onClick:()=>navigate('/')},'←  Back to dashboard'),
+        el('h1', {}, 'Register farm'), el('p',{},'Save a field record for future damage reports.'))
     )
   );
+  container.className = 'register';
+  container.appendChild(policyPanel);
   container.appendChild(alertSlot);
   container.appendChild(form);
 

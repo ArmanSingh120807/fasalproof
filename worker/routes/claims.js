@@ -1,5 +1,10 @@
 import { ALLOWED_OFFICER_TRANSITIONS, DIRECTIONS } from '../../shared/constants.js';
-import { runDeepSeekComparison } from '../lib/ai.js';
+import { comparisonProvider, runPhotoComparison } from '../lib/ai.js';
+import { getPolicySummary } from './farms.js';
+import { planReview, reviewOrder } from '../lib/review.js';
+import { sampleHashes } from '../lib/sample-hashes.js';
+import { compareNotes } from '../lib/agreement.js';
+import { searchWeb, webProvider } from '../lib/web-search.js';
 import {
   evaluateDuplicateCheck,
   evaluateLocationCheck,
@@ -27,6 +32,9 @@ import {
   parseNumber,
   readAndValidateJpegFile
 } from '../lib/validation.js';
+
+// The built-in samples are tagged by file contents. Repeat checks still run.
+const sampleDigests = JSON.stringify(sampleHashes);
 
 function parseJsonSafe(str, fallback = null) {
   if (!str) return fallback;
@@ -69,7 +77,7 @@ async function loadClaimEvidencePairs(db, farmId, claimId, includeR2Key = false)
   return pairs;
 }
 
-async function loadClaimChecksMap(db, claimId) {
+async function loadClaimChecksMap(db, claimId, officer = false) {
   const { results } = await db
     .prepare(
       `SELECT check_type, state, summary, payload_json, consented_by, consented_at, updated_at
@@ -100,6 +108,7 @@ async function loadClaimChecksMap(db, claimId) {
       updated_at: row.updated_at
     };
   }
+  if (!officer) delete map.duplicate.payload.web;
   return map;
 }
 
@@ -161,17 +170,36 @@ export async function handleListClaims(request, env, user) {
       `SELECT c.id, c.tracking_code, c.farm_id, c.incident_date, c.cause, c.status,
               c.requested_directions, c.created_at, c.updated_at,
               f.name AS farm_name, f.village, f.crop, f.area_acres,
-              u.name AS farmer_name
+              u.name AS farmer_name, f.policy_ref,
+              EXISTS (SELECT 1 FROM farm_policies WHERE farm_id=f.id) AS has_pdf,
+              (c.lat IS NOT NULL AND c.lng IS NOT NULL) AS has_pin,
+              (SELECT COUNT(DISTINCT direction) FROM evidence
+               WHERE farm_id=f.id AND claim_id IS NULL) AS reference_count,
+              (SELECT COUNT(DISTINCT direction) FROM evidence WHERE claim_id=c.id) AS report_count,
+              EXISTS (SELECT 1 FROM evidence WHERE farm_id=f.id AND (claim_id IS NULL OR claim_id=c.id)
+                AND sha256 IN (SELECT value FROM json_each(?))) AS demo_photos,
+              (SELECT json_group_object(check_type, state) FROM claim_checks WHERE claim_id=c.id) AS states_json,
+              (SELECT json_extract(payload_json, '$.web.state') FROM claim_checks
+               WHERE claim_id=c.id AND check_type='duplicate') AS web_state,
+              (SELECT json_extract(payload_json, '$.observations.cause_match.level') FROM claim_checks
+               WHERE claim_id=c.id AND check_type='ai' AND state='available') AS cause_level,
+              (SELECT json_extract(payload_json, '$.notes_match.level') FROM claim_checks
+               WHERE claim_id=c.id AND check_type='ai' AND state='available') AS notes_level,
+              (SELECT json_extract(payload_json, '$.agreement.level') FROM claim_checks
+               WHERE claim_id=c.id AND check_type='weather' AND state='available') AS weather_level,
+              (SELECT json_extract(payload_json, '$.observations.unclear_views')
+               FROM claim_checks WHERE claim_id=c.id AND check_type='ai' AND state='available') AS unclear_json
        FROM claims c
        JOIN farms f ON f.id = c.farm_id
        JOIN users u ON u.id = c.farmer_id
        ${whereSql}
        ORDER BY c.updated_at DESC`
     )
-      .bind(...binds)
+      .bind(sampleDigests,...binds)
       .all();
 
-    const claims = await attachChecksSummary(env.DB, results || []);
+    const claims = attachChecksSummary(results || []);
+    claims.sort(reviewOrder);
     return jsonOk({ claims });
   }
 
@@ -182,7 +210,8 @@ export async function handleListClaims(request, env, user) {
   const { results } = await env.DB.prepare(
     `SELECT c.id, c.tracking_code, c.farm_id, c.incident_date, c.cause, c.status,
             c.requested_directions, c.created_at, c.updated_at,
-            f.name AS farm_name, f.village, f.crop, f.area_acres
+            f.name AS farm_name, f.village, f.crop, f.area_acres,
+            (SELECT json_group_object(check_type, state) FROM claim_checks WHERE claim_id=c.id) AS states_json
      FROM claims c
      JOIN farms f ON f.id = c.farm_id
      WHERE c.farmer_id = ?
@@ -191,23 +220,15 @@ export async function handleListClaims(request, env, user) {
     .bind(user.id)
     .all();
 
-  const claims = await attachChecksSummary(env.DB, results || []);
+  const claims = attachChecksSummary(results || []);
   return jsonOk({ claims });
 }
 
-async function attachChecksSummary(db, claimRows) {
-  if (claimRows.length === 0) return [];
-  const enriched = [];
-  for (const c of claimRows) {
-    const { results: checks } = await db
-      .prepare('SELECT check_type, state FROM claim_checks WHERE claim_id = ?')
-      .bind(c.id)
-      .all();
-    const checksSummary = {};
-    for (const ch of checks || []) {
-      checksSummary[ch.check_type] = ch.state;
-    }
-    enriched.push({
+function attachChecksSummary(claimRows) {
+  const now = Date.now();
+  return claimRows.map(c => {
+    const checksSummary = parseJsonSafe(c.states_json, {});
+    return {
       id: c.id,
       tracking_code: c.tracking_code,
       farm_id: c.farm_id,
@@ -216,6 +237,8 @@ async function attachChecksSummary(db, claimRows) {
       crop: c.crop,
       area_acres: c.area_acres,
       farmer_name: c.farmer_name || undefined,
+      ...(c.farmer_name !== undefined && { review: planReview(
+        {...c, unclear_views: parseJsonSafe(c.unclear_json, [])}, checksSummary, now) }),
       incident_date: c.incident_date,
       cause: c.cause,
       status: c.status,
@@ -223,9 +246,8 @@ async function attachChecksSummary(db, claimRows) {
       checks_summary: checksSummary,
       created_at: c.created_at,
       updated_at: c.updated_at
-    });
-  }
-  return enriched;
+    };
+  });
 }
 
 export async function handleGetClaim(env, user, claimId) {
@@ -255,8 +277,30 @@ export async function handleGetClaim(env, user, claimId) {
   }
 
   const evidence_pairs = await loadClaimEvidencePairs(env.DB, row.farm_id, row.id, false);
-  const checks = await loadClaimChecksMap(env.DB, row.id);
+  const checks = await loadClaimChecksMap(env.DB, row.id, user.role==='officer');
   const history = await loadClaimHistory(env.DB, row.id);
+  const policyDocument = await getPolicySummary(env.DB, row.farm_id);
+  let review;
+  if (user.role === 'officer') {
+    const demo = await env.DB.prepare(
+      `SELECT id FROM evidence WHERE farm_id=? AND (claim_id IS NULL OR claim_id=?)
+       AND sha256 IN (SELECT value FROM json_each(?))`
+    ).bind(row.farm_id, row.id, sampleDigests).all();
+    const demoIds = new Set(demo.results.map(item=>item.id));
+    checks.duplicate.payload.publicSamples = DIRECTIONS.filter(d=>demoIds.has(evidence_pairs[d].latest?.id));
+    const pairs = Object.values(evidence_pairs);
+    review = planReview({
+      ...row, demo_photos: demoIds.size>0, has_pdf: Boolean(policyDocument),
+      has_pin: row.lat !== null && row.lng !== null,
+      reference_count: pairs.filter(pair=>pair.reference).length,
+      report_count: pairs.filter(pair=>pair.latest).length,
+      web_state:checks.duplicate.payload.web?.state,
+      cause_level:checks.ai.state==='available' ? checks.ai.payload.observations?.cause_match?.level : null,
+      notes_level:checks.ai.state==='available' ? checks.ai.payload.notes_match?.level : null,
+      weather_level:checks.weather.payload.agreement?.level,
+      unclear_views: checks.ai.payload?.observations?.unclear_views
+    }, Object.fromEntries(Object.entries(checks).map(([key, check]) => [key, check.state])));
+  }
 
   return jsonOk({
     claim: {
@@ -274,6 +318,7 @@ export async function handleGetClaim(env, user, claimId) {
       requested_directions: parseJsonSafe(row.requested_directions, null),
       created_at: row.created_at,
       updated_at: row.updated_at,
+      ...(review && { review }),
       farm: {
         id: row.farm_id,
         name: row.farm_name,
@@ -283,10 +328,14 @@ export async function handleGetClaim(env, user, claimId) {
         lat: row.farm_lat,
         lng: row.farm_lng,
         gps_source: row.farm_gps_source,
-        policy_ref: row.policy_ref
+        policy_ref: row.policy_ref,
+        policy_document: policyDocument
       }
     },
     evidence_pairs,
+    ...(user.role === 'officer' && { ai_provider: comparisonProvider(env),
+      web_provider:webProvider(env),
+      ai_configured: Boolean(env.GEMINI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim()) }),
     checks,
     history
   });
@@ -516,7 +565,7 @@ export async function handleCreateClaim(request, env, user) {
   const weatherCheck = await fetchWeatherContext(
     farm,
     incidentDate,
-    env.__FETCH_IMPL__ || fetch
+    env.__FETCH_IMPL__ || fetch, cause
   );
 
   await upsertClaimCheck(env.DB, id, locationCheck);
@@ -677,7 +726,11 @@ export async function handleReplaceEvidence(request, env, user, claimId) {
              summary = 'Previous AI comparison is stale because claim evidence changed. Re-run with consent if needed.',
              updated_at = ?
          WHERE claim_id = ? AND check_type = 'ai'`
-      ).bind(nowIso, claim.id)
+      ).bind(nowIso, claim.id),
+      env.DB.prepare(
+        `UPDATE claim_checks SET payload_json=json_remove(payload_json,'$.web'), consented_at=NULL,consented_by=NULL
+         WHERE claim_id=? AND check_type='duplicate'`
+      ).bind(claim.id)
     ];
 
     for (const r of replacements) {
@@ -707,13 +760,17 @@ export async function handleReplaceEvidence(request, env, user, claimId) {
     return jsonError(500, 'PERSISTENCE_FAILED', 'Unable to save replacement evidence.');
   }
 
-  // Re-evaluate duplicate hash check with newly uploaded evidence
+  // Keep repeat flags on unchanged directions as well as the replacement views.
+  const { results: latest } = await env.DB.prepare(
+    `SELECT e.id,e.direction,e.sha256 FROM evidence e WHERE e.claim_id=? AND
+       e.version=(SELECT MAX(v.version) FROM evidence v WHERE v.claim_id=e.claim_id AND v.direction=e.direction)`
+  ).bind(claim.id).all();
   const dupCheck = await evaluateDuplicateCheck(
     env.DB,
     claim.farm_id,
     claim.id,
     user.id,
-    replacements
+    latest
   );
   await upsertClaimCheck(env.DB, claim.id, dupCheck);
 
@@ -820,7 +877,7 @@ export async function handleRetryWeather(env, user, claimId) {
   }
 
   const row = await env.DB.prepare(
-    `SELECT c.id, c.farmer_id, c.incident_date, f.lat, f.lng
+    `SELECT c.id, c.farmer_id, c.incident_date, c.cause, f.lat, f.lng
      FROM claims c JOIN farms f ON f.id = c.farm_id
      WHERE c.id = ?`
   )
@@ -837,7 +894,7 @@ export async function handleRetryWeather(env, user, claimId) {
   const weatherCheck = await fetchWeatherContext(
     { lat: row.lat, lng: row.lng },
     row.incident_date,
-    env.__FETCH_IMPL__ || fetch
+    env.__FETCH_IMPL__ || fetch, row.cause
   );
   await upsertClaimCheck(env.DB, row.id, weatherCheck);
 
@@ -862,7 +919,7 @@ export async function handleAnalyzeClaim(request, env, user, claimId) {
   }
 
   const row = await env.DB.prepare(
-    `SELECT c.id, c.farm_id, c.cause, f.crop
+    `SELECT c.id, c.farm_id, c.cause, c.description, f.crop
      FROM claims c JOIN farms f ON f.id = c.farm_id
      WHERE c.id = ?`
   )
@@ -873,20 +930,67 @@ export async function handleAnalyzeClaim(request, env, user, claimId) {
     return jsonError(404, 'NOT_FOUND', 'Claim not found.');
   }
 
+  const provider = comparisonProvider(env);
+  if ((body.provider ?? 'DeepSeek') !== provider) {
+    return jsonError(409, 'PROVIDER_CHANGED', 'Reload to confirm the current AI provider before sharing photos.');
+  }
   const pairs = await loadClaimEvidencePairs(env.DB, row.farm_id, row.id, true);
-  const aiCheck = await runDeepSeekComparison({
-    apiKey: env.DEEPSEEK_API_KEY,
+  const evidenceCount = DIRECTIONS.reduce((sum, dir) => sum + pairs[dir].versions.length, 0);
+  const consentedAt = new Date().toISOString();
+  const previous = (await loadClaimChecksMap(env.DB, row.id)).ai;
+  if (previous.state === 'available' && previous.payload?.evidenceCount === evidenceCount &&
+      previous.payload.observations?.cause_match && previous.payload.provider===provider) {
+    return jsonOk({ check: previous });
+  }
+  const gemini = provider === 'Gemini';
+  const aiCheck = await runPhotoComparison({
+    provider,
+    apiKey: gemini ? env.GEMINI_API_KEY : env.DEEPSEEK_API_KEY,
     crop: row.crop,
     cause: row.cause,
     pairs,
     bucket: env.EVIDENCE_BUCKET,
-    fetchImpl: env.__DEEPSEEK_FETCH__ || fetch
+    fetchImpl: (gemini ? env.__GEMINI_FETCH__ : env.__DEEPSEEK_FETCH__) || fetch
   });
 
-  await upsertClaimCheck(env.DB, row.id, aiCheck, {
+  aiCheck.payload.evidenceCount = evidenceCount;
+  aiCheck.payload.provider = provider;
+  if (aiCheck.state==='available') {
+    aiCheck.payload.notes_match = compareNotes(row.description,aiCheck.payload.observations);
+  }
+  const written = await upsertClaimCheck(env.DB, row.id, aiCheck, {
     userId: user.id,
-    consentedAt: new Date().toISOString()
+    consentedAt, evidenceCount
   });
+  if (!written.meta.changes) return jsonError(409, 'EVIDENCE_CHANGED', 'Photos changed. Reload before comparing again.');
 
   return jsonOk({ check: aiCheck });
+}
+
+export async function handleWebSearch(request,env,user,claimId) {
+  if (user.role!=='officer') return jsonError(403,'FORBIDDEN','Only officers can search for public matches.');
+  if (!isValidUuid(claimId)) return jsonError(400,'INVALID_ID','Valid claim UUID required.');
+  const body = await parseJsonBody(request);
+  if (body?.consent!==true || !body.provider) {
+    return jsonError(400,'CONSENT_REQUIRED','Confirm the provider and permission to share the latest damage photos.');
+  }
+  const row = await env.DB.prepare('SELECT farm_id FROM claims WHERE id=?').bind(claimId).first();
+  if (!row) return jsonError(404,'NOT_FOUND','Claim not found.');
+  const provider = webProvider(env);
+  if (!provider) return jsonError(503,'NOT_CONFIGURED','Web search is not connected.');
+  if (body.provider!==provider) return jsonError(409,'PROVIDER_CHANGED','Reload to confirm the web search provider.');
+  const pairs = await loadClaimEvidencePairs(env.DB,row.farm_id,claimId,true);
+  const count = DIRECTIONS.reduce((total,dir)=>total+pairs[dir].versions.length,0);
+  const prior = (await loadClaimChecksMap(env.DB,claimId,true)).duplicate.payload.web;
+  const current = prior?.evidenceCount===count && prior.provider===provider ? prior : null;
+  if (current && !current.incomplete) return jsonOk({web:current});
+  const consentedAt = new Date().toISOString();
+  const web = {...await searchWeb(pairs,env,current),evidenceCount:count};
+  const saved = await env.DB.prepare(
+    `UPDATE claim_checks SET payload_json=json_set(payload_json,'$.web',json(?)),
+      consented_by=?, consented_at=?, updated_at=?
+      WHERE claim_id=? AND check_type='duplicate' AND (SELECT COUNT(*) FROM evidence WHERE claim_id=?)=?`
+  ).bind(JSON.stringify(web),user.id,consentedAt,web.checked_at,claimId,claimId,count).run();
+  if (!saved.meta.changes) return jsonError(409,'EVIDENCE_CHANGED','Reload before checking the latest photos.');
+  return jsonOk({web});
 }

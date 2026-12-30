@@ -1,4 +1,5 @@
 import { renderChecksPanel } from '../components/checks-panel.js';
+import { getSamplePhoto, isSamplePhoto } from '../lib/presentation.js';
 import { api } from '../lib/api.js';
 import { resizeImageToJpeg } from '../lib/image.js';
 import {
@@ -150,27 +151,36 @@ export function renderClaimDetailView({ claimId, justSubmitted, navigate }) {
               accept: 'image/*',
               capture: 'environment'
             });
-            input.addEventListener('change', async () => {
-              const file = input.files?.[0];
-              if (!file) return;
+            let previewUrl;
+            const sample = el('button',{type:'button', className:'btn btn-secondary btn-sm',
+              onClick:()=>attachPhoto()},'Add sample photo');
+            async function attachPhoto(file) {
               uploadAlert.replaceChildren();
+              input.disabled = sample.disabled = true;
               try {
-                const resized = await resizeImageToJpeg(file, dir);
+                const resized = file ? await resizeImageToJpeg(file, dir) : await getSamplePhoto('damage',dir);
                 replacementFiles[dir] = resized;
-                const url = URL.createObjectURL(resized);
+                if (previewUrl) URL.revokeObjectURL(previewUrl);
+                previewUrl = URL.createObjectURL(resized);
+                sample.hidden = true;
                 previewEl.replaceChildren(
-                  el('div', { className: 'slot-preview' }, el('img', { src: url, alt: `${dir} replacement preview` }))
+                  el('div', { className: 'slot-preview' }, el('img', { src: previewUrl, alt: `${dir} replacement preview` }),
+                    isSamplePhoto(resized) ? 'AI-generated demo photo' : null)
                 );
               } catch (err) {
                 input.value = '';
                 uploadAlert.replaceChildren(alertBanner('error', 'Photo error', err.message));
+              } finally {
+                input.disabled = sample.disabled = false;
               }
-            });
+            }
+            input.addEventListener('change', () => { if (input.files?.[0]) attachPhoto(input.files[0]); });
             return el(
               'div',
               { className: 'photo-slot' },
               el('label', { for: `replace-${dir}`, style: 'font-weight:700;' }, `Replace ${dir} view`),
               input,
+              sample,
               previewEl
             );
           })

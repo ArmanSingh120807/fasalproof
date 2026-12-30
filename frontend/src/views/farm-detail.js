@@ -43,6 +43,8 @@ export function renderFarmDetailView({ farmId, navigate }) {
             `Coordinates: ${farm.lat.toFixed(6)}, ${farm.lng.toFixed(6)} (${farm.gps_source === 'manual' ? 'Manual — approximate' : 'Device GPS'})`
           ),
           farm.policy_ref ? el('p', {}, `Policy reference: ${farm.policy_ref}`) : null,
+          farm.policy_document ? el('p', {}, [farm.policy_document.season, farm.policy_document.plot && 'Plot ' + farm.policy_document.plot].filter(Boolean).join(' · '),
+            '  ', el('a', {href:farm.policy_document.url, download:'farm-policy.pdf'},'Download policy PDF')) : null,
           el(
             'p',
             { className: 'helper-note', style: 'margin-bottom:0;' },

@@ -1,5 +1,7 @@
 import { UNCERTAIN_GPS_ACCURACY_M } from '../../shared/constants.js';
 import { shiftDateYMD } from './validation.js';
+import { fetchDroughtMatch, rainMatch } from './weather-match.js';
+import { sampleHashes } from './sample-hashes.js';
 
 const EARTH_RADIUS_M = 6371000;
 const SQ_METRES_PER_ACRE = 4046.86;
@@ -91,6 +93,7 @@ export function evaluateLocationCheck(farm, claim) {
 }
 
 export async function evaluateDuplicateCheck(db, farmId, claimId, farmerId, evidenceItems) {
+  const publicSamples = evidenceItems.filter(item=>sampleHashes.includes(item.sha256)).map(item=>item.direction);
   const nowIso = new Date().toISOString();
   const flags = [];
   const seenInBatch = new Map();
@@ -164,6 +167,7 @@ export async function evaluateDuplicateCheck(db, farmId, claimId, farmerId, evid
       summary: `Exact file hash match detected on ${uniqueFlags.length} check(s). Supporting review signal only.`,
       payload: {
         flagged_count: uniqueFlags.length,
+        publicSamples,
         matches: uniqueFlags,
         note: 'Exact SHA-256 reuse flag for manual review; not a fraud finding.'
       },
@@ -177,6 +181,7 @@ export async function evaluateDuplicateCheck(db, farmId, claimId, farmerId, evid
     summary: 'No exact SHA-256 image reuse detected.',
     payload: {
       flagged_count: 0,
+      publicSamples,
       matches: [],
       note: 'Exact SHA-256 reuse check only.'
     },
@@ -184,7 +189,7 @@ export async function evaluateDuplicateCheck(db, farmId, claimId, farmerId, evid
   };
 }
 
-export async function fetchWeatherContext(farm, incidentDate, fetchImpl = fetch) {
+export async function fetchWeatherContext(farm, incidentDate, fetchImpl = fetch, cause = '') {
   const nowIso = new Date().toISOString();
   const startDate = shiftDateYMD(incidentDate, -2);
   const endDate = incidentDate;
@@ -220,7 +225,7 @@ export async function fetchWeatherContext(farm, incidentDate, fetchImpl = fetch)
       throw new Error('Open-Meteo missing daily time series');
     }
 
-    const days = daily.time.map((date, idx) => ({
+    const days = daily.time.slice(0,3).map((date, idx) => ({
       date,
       precipitation_mm: daily.precipitation_sum?.[idx] ?? null,
       wind_max_kmh: daily.wind_speed_10m_max?.[idx] ?? null,
@@ -228,6 +233,8 @@ export async function fetchWeatherContext(farm, incidentDate, fetchImpl = fetch)
       temp_min_c: daily.temperature_2m_min?.[idx] ?? null
     }));
 
+    const agreement = cause==='drought' ? await fetchDroughtMatch(farm,incidentDate,fetchImpl)
+      : rainMatch(days,incidentDate,cause);
     return {
       check_type: 'weather',
       state: 'available',
@@ -242,7 +249,7 @@ export async function fetchWeatherContext(farm, incidentDate, fetchImpl = fetch)
           wind_max_kmh: 'km/h',
           temp_c: '°C'
         },
-        days
+        days, agreement
       },
       updated_at: nowIso
     };
@@ -265,10 +272,11 @@ export async function fetchWeatherContext(farm, incidentDate, fetchImpl = fetch)
 
 export async function upsertClaimCheck(db, claimId, checkResult, consentMeta = null) {
   const id = crypto.randomUUID();
-  await db
+  return db
     .prepare(
       `INSERT INTO claim_checks (id, claim_id, check_type, state, summary, payload_json, consented_by, consented_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE ? IS NULL OR (SELECT COUNT(*) FROM evidence WHERE claim_id = ?) = ?
        ON CONFLICT(claim_id, check_type) DO UPDATE SET
          state = excluded.state,
          summary = excluded.summary,
@@ -286,7 +294,8 @@ export async function upsertClaimCheck(db, claimId, checkResult, consentMeta = n
       JSON.stringify(checkResult.payload),
       consentMeta?.userId ?? null,
       consentMeta?.consentedAt ?? null,
-      checkResult.updated_at
+      checkResult.updated_at,
+      consentMeta?.evidenceCount ?? null, claimId, consentMeta?.evidenceCount ?? null
     )
     .run();
 }

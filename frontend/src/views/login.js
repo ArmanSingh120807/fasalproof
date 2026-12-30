@@ -1,7 +1,31 @@
 import { api } from '../lib/api.js';
+import { icon } from '../lib/symbols.js';
 import { alertBanner, el } from '../lib/ui.js';
 
-export function renderLoginView({ onSuccess, sessionExpired }) {
+const LOGIN_PROFILES = {
+  farmer: {
+    title: 'Farmer',
+    email: 'ravi.farmer@fasalproof.demo',
+    description: 'Sign in to register your farm and submit a crop-damage claim.'
+  },
+  sahayak: {
+    title: 'Sahayak',
+    email: 'ravi.farmer@fasalproof.demo',
+    description: 'Assisted filing mode for a local cyber cafe operator helping a farmer.'
+  },
+  officer: {
+    title: 'Officer',
+    email: 'anita.officer@fasalproof.demo',
+    description: 'Sign in to review submitted claims.'
+  }
+};
+
+export function renderLoginView({ onSuccess, sessionExpired, initialMode = 'farmer', switchingAccount = false }) {
+  const mode = Object.hasOwn(LOGIN_PROFILES, initialMode) ? initialMode : 'farmer';
+  const profile = LOGIN_PROFILES[mode];
+  const officer = mode === 'officer';
+  const local = ['localhost','127.0.0.1','[::1]'].includes(window.location.hostname);
+  const environment = local ? 'Local demo' : 'Live demo';
   const wrap = el('div', { className: 'login-wrap' });
   const errorSlot = el('div');
 
@@ -16,8 +40,8 @@ export function renderLoginView({ onSuccess, sessionExpired }) {
     type: 'email',
     name: 'email',
     required: true,
-    autocomplete: 'username',
-    placeholder: 'e.g. ravi.farmer@fasalproof.demo'
+    autocomplete: officer ? 'section-officer username' : 'username',
+    value: profile.email
   });
 
   const passwordInput = el('input', {
@@ -25,54 +49,66 @@ export function renderLoginView({ onSuccess, sessionExpired }) {
     type: 'password',
     name: 'password',
     required: true,
-    autocomplete: 'current-password',
+    autocomplete: officer ? 'section-officer current-password' : 'current-password',
     placeholder: 'Enter password'
   });
 
-  const submitBtn = el('button', { type: 'submit', className: 'btn btn-primary' }, 'Sign in');
+  const submitBtn = el('button', { type: 'submit', className: 'btn btn-primary' }, `Sign in as ${profile.title}`);
 
   const form = el(
     'form',
     {
       onSubmit: async (e) => {
         e.preventDefault();
+        if (submitBtn.disabled) return;
         errorSlot.replaceChildren();
         submitBtn.disabled = true;
         submitBtn.textContent = 'Signing in...';
         try {
-          const data = await api.login(emailInput.value.trim(), passwordInput.value);
-          await onSuccess(data.user);
+          const data = await api.login(emailInput.value.trim(), passwordInput.value, officer ? 'officer' : undefined);
+          await onSuccess(data.user, mode);
         } catch (err) {
-          errorSlot.appendChild(
-            alertBanner('error', 'Sign in failed', err.message || 'Check your credentials.')
-          );
+          let message = err.message || 'Check your credentials.';
+          if (officer && err.code === 'INVALID_CREDENTIALS') {
+            message = local
+              ? 'Check the officer email and local password. The live site uses a separate password.'
+              : 'Check the officer email and cloud password. Localhost uses a separate password.';
+          }
+          errorSlot.appendChild(alertBanner('error', 'Sign in failed', message));
           submitBtn.disabled = false;
-          submitBtn.textContent = 'Sign in';
+          submitBtn.textContent = `Sign in as ${profile.title}`;
         }
       }
     },
     el('div', { className: 'field' }, el('label', { for: 'login-email' }, 'Email address'), emailInput),
-    el('div', { className: 'field' }, el('label', { for: 'login-password' }, 'Password'), passwordInput),
+    el('div', { className: 'field' }, el('label', { for: 'login-password' }, 'Password'),
+      el('div',{className:'password-wrap'}, passwordInput,
+        el('button',{type:'button','aria-label':'Show password', onClick:e=>{
+          const show = passwordInput.type === 'password';
+          passwordInput.type = show ? 'text' : 'password';
+          e.currentTarget.setAttribute('aria-label',show ? 'Hide password' : 'Show password');
+          e.currentTarget.replaceChildren(icon(show ? 'EyeOff':'Eye'));
+        }},icon('Eye')))),
     el('div', { className: 'btn-row' }, submitBtn)
   );
 
+  wrap.appendChild(el('div',{className:'login-scene'},el('span',{className:'eyebrow'},'FasalProof'),
+    el('strong',{},'Your fields, season by season.')));
   wrap.appendChild(
     el(
       'section',
-      { className: 'card' },
-      el('h1', {}, 'Sign in to FasalProof'),
-      el(
-        'p',
-        { className: 'muted' },
-        'Record four-direction field evidence and review crop damage claims. Your role is assigned securely on the server.'
-      ),
+      { className: 'card login-card' },
+      el('span',{className:'eyebrow'},profile.title + ' portal' + (officer ? ' · ' + environment : '')),
+      el('h1', {}, mode === 'farmer' ? 'Welcome back' : `${profile.title} sign in`),
+      el('p', { className: 'muted' }, officer
+        ? (local ? 'Use your local officer password.' : 'Use your cloud officer password.') +
+          (switchingAccount ? ' Signing in will switch this browser to Officer.' : '')
+        : profile.description),
       errorSlot,
       form,
-      el(
-        'p',
-        { className: 'helper-note', style: 'margin-top: 16px; margin-bottom: 0;' },
-        'Demo note: Farm registration creates a local record only and does not prove land ownership or issue insurance.'
-      )
+      mode === 'sahayak'
+        ? el('p', { className: 'helper-note', style: 'margin-top: 16px; margin-bottom: 0;' }, 'The farmer remains the record owner while you help complete the form.')
+        : null
     )
   );
 

@@ -36,6 +36,27 @@ export async function handleListFarms(env, user) {
   return jsonOk({ farms: results || [] });
 }
 
+export async function getPolicySummary(db, farmId) {
+  const row = await db.prepare('SELECT plot, season FROM farm_policies WHERE farm_id = ?').bind(farmId).first();
+  return row ? { ...row, url: '/api/farms/' + farmId + '/policy' } : null;
+}
+
+export async function downloadPolicy(env, user, id) {
+  if (!isValidUuid(id)) return jsonError(400, 'INVALID_ID', 'Invalid farm.');
+  const policy = await env.DB.prepare(
+    `SELECT p.r2_key FROM farm_policies p JOIN farms f ON f.id = p.farm_id
+     WHERE f.id = ? AND (f.farmer_id = ? OR
+      (? = 'officer' AND EXISTS (SELECT 1 FROM claims WHERE farm_id = f.id)))`
+  ).bind(id, user.id, user.role).first();
+  const file = policy && await env.EVIDENCE_BUCKET.get(policy.r2_key);
+  if (!file) return jsonError(404, 'NOT_FOUND', 'Policy unavailable.');
+  return new Response(file.body, { headers: {
+    'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="farm-policy.pdf"',
+    'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
+    'Content-Security-Policy': "default-src 'none'; sandbox"
+  } });
+}
+
 export async function handleGetFarm(env, user, farmId) {
   if (!isValidUuid(farmId)) {
     return jsonError(400, 'INVALID_ID', 'Valid farm UUID is required.');
@@ -76,6 +97,7 @@ export async function handleGetFarm(env, user, farmId) {
       lng: farm.lng,
       gps_source: farm.gps_source,
       policy_ref: farm.policy_ref,
+      policy_document: await getPolicySummary(env.DB, farm.id),
       created_at: farm.created_at
     },
     reference_photos: (evidenceRows || []).map(sanitizeEvidenceRow)
@@ -104,6 +126,28 @@ export async function handleCreateFarm(request, env, user) {
   const gpsSource = String(formData.get('gps_source') || '').trim();
   const rawPolicy = formData.get('policy');
   const policyRef = rawPolicy ? String(rawPolicy).trim() : null;
+  const pdf = formData.get('policy_pdf');
+  const plot = String(formData.get('plot') || '').trim();
+  const season = String(formData.get('season') || '').trim();
+  if ((rawPolicy && typeof rawPolicy !== 'string') || policyRef?.length > 120 ||
+      plot.length > 60 || season.length > 60 || /[\r\n\0]/.test([plot, season, policyRef].join(''))) {
+    return jsonError(400, 'INVALID_POLICY', 'Check the policy reference, plot and season.');
+  }
+  let document = null;
+  if (pdf !== null) {
+    if (typeof pdf.arrayBuffer !== 'function' || pdf.size > 5 * 1024 * 1024 ||
+        (pdf.type && pdf.type !== 'application/pdf')) {
+      return jsonError(400, 'INVALID_PDF', 'Choose a PDF up to 5 MB.');
+    }
+    const bytes = await pdf.arrayBuffer();
+    const decoder = new TextDecoder();
+    if (!decoder.decode(bytes.slice(0, 8)).startsWith('%PDF-') ||
+        !decoder.decode(bytes.slice(-1024)).includes('%%EOF')) {
+      return jsonError(400, 'INVALID_PDF', 'Invalid PDF file.');
+    }
+    document = { bytes, mime_type: 'application/pdf', sha256: await sha256Hex(bytes),
+      r2_key: `farms/${id}/policy/${crypto.randomUUID()}.pdf` };
+  }
 
   if (!isValidUuid(id)) {
     return jsonError(400, 'INVALID_ID', 'A valid UUID v4 request id is required.');
@@ -169,6 +213,7 @@ export async function handleCreateFarm(request, env, user) {
       lng,
       gpsSource,
       policyRef: policyRef || null,
+      ...(document && { pdf: document.sha256, plot, season }),
       hashes: photoItems.map((p) => `${p.direction}:${p.sha256}`)
     })
   );
@@ -216,7 +261,7 @@ export async function handleCreateFarm(request, env, user) {
   const nowIso = new Date().toISOString();
   let uploadedKeys = [];
   try {
-    const r2Res = await putEvidenceObjectsToR2(env.EVIDENCE_BUCKET, photoItems);
+    const r2Res = await putEvidenceObjectsToR2(env.EVIDENCE_BUCKET, document ? [...photoItems, document] : photoItems);
     uploadedKeys = r2Res.uploadedKeys;
 
     const stmts = [
@@ -239,6 +284,11 @@ export async function handleCreateFarm(request, env, user) {
       )
     ];
 
+    if (document) {
+      stmts.push(env.DB.prepare(
+        'INSERT INTO farm_policies (farm_id, r2_key, plot, season, sha256) VALUES (?, ?, ?, ?, ?)'
+      ).bind(id, document.r2_key, plot || null, season || null, document.sha256));
+    }
     for (const p of photoItems) {
       stmts.push(
         env.DB.prepare(

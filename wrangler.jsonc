@@ -13,7 +13,8 @@
     {
       "binding": "DB",
       "database_name": "fasalproof-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "5743ce49-ad64-4858-b240-247c614d3324",
+      "preview_database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
   ],

@@ -1,13 +1,11 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Miniflare } from 'miniflare';
 import { hashPassword } from '../../worker/lib/crypto.js';
 import worker from '../../worker/index.js';
 
-const MIGRATION_SQL = readFileSync(
-  resolve(process.cwd(), 'migrations/0001_initial.sql'),
-  'utf8'
-);
+const MIGRATION_SQL = readdirSync('migrations').filter(file => file.endsWith('.sql')).sort()
+  .map(file => readFileSync(resolve('migrations', file), 'utf8')).join('\n');
 
 export async function createTestHarness() {
   const mf = new Miniflare({
