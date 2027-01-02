@@ -32,6 +32,17 @@ describe('Authentication, Sessions & Role Enforcement', () => {
     expect(grant).toContain('HttpOnly');
     expect(grant).toContain('SameSite=Strict');
     const cookie=grant.split(';')[0];
+    const active=async Cookie=>(await h.callApi('/api/auth/presentation',{headers:{Cookie}})).json();
+    expect(await active('')).toEqual({active:false});
+    expect(await active('fp_presenter='+randomTokenHex())).toEqual({active:false});
+    expect(await active(cookie)).toEqual({active:true});
+    const activate=Origin=>h.callApi('/api/auth/presentation',{method:'POST',
+      headers:{Origin,Accept:'application/json'},body:new URLSearchParams({key})});
+    expect((await activate('https://example.org')).status).toBe(403);
+    const fromFile=await activate('http://localhost');
+    expect(await fromFile.json()).toEqual({active:true});
+    expect(fromFile.headers.get('Set-Cookie')).toContain('HttpOnly');
+    expect(await active(fromFile.headers.get('Set-Cookie').split(';')[0])).toEqual({active:true});
     const login=(user,portal,password,Cookie=cookie,Origin='http://localhost',presentation=true)=>
       h.callApi('/api/auth/login',{method:'POST',headers:{Cookie,Origin,'Content-Type':'application/json'},
         body:JSON.stringify({email:user.email,portal,password,presentation,role:'officer'})});
@@ -57,6 +68,7 @@ describe('Authentication, Sessions & Role Enforcement', () => {
       expect((await h.callApi('/api/me',{headers})).status).toBe(401);
     }
     h.env.PRESENTATION_ACCESS=JSON.stringify({...config,expires:Date.now()-1});
+    expect(await active(cookie)).toEqual({active:false});
     expect((await open(key)).status).toBe(403);
     expect((await login(officer,'officer','9')).status).toBe(401);
     expect(await h.loginAs(officer)).toContain('fp_session=');

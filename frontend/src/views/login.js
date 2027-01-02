@@ -57,6 +57,31 @@ export function renderLoginView({ onSuccess, sessionExpired, initialMode = 'farm
 
   const submitBtn = el('button', { type: 'submit', className: 'btn btn-primary' }, `Sign in as ${profile.title}`);
 
+  function showActivation(message) {
+    const picker=el('input',{type:'file',accept:'.html',hidden:true});
+    const choose=el('button',{type:'button',className:'btn btn-secondary btn-sm',
+      onClick:()=>picker.click()},'Choose presentation file');
+    picker.addEventListener('change',async()=>{
+      const file=picker.files?.[0];
+      if (!file) return;
+      choose.disabled=submitBtn.disabled=true;
+      try {
+        await api.activatePresentation(file);
+        if (!await api.presentationActive()) {
+          throw new Error('Allow cookies for this site, then choose the file again.');
+        }
+        if (!form.isConnected) return;
+        submitBtn.disabled=false;
+        form.requestSubmit();
+      } catch (err) {
+        submitBtn.disabled=false;
+        showActivation(err.message);
+      }
+    });
+    errorSlot.replaceChildren(alertBanner('info','Enable presentation PINs',message),
+      ...(local ? [] : [picker,choose]));
+  }
+
   const form = el(
     'form',
     {
@@ -66,19 +91,31 @@ export function renderLoginView({ onSuccess, sessionExpired, initialMode = 'farm
         errorSlot.replaceChildren();
         submitBtn.disabled = true;
         submitBtn.textContent = 'Signing in...';
+        const usePin = presentation || (/^\d$/.test(passwordInput.value) &&
+          emailInput.value.trim().toLowerCase() === profile.email);
         try {
-          const data = presentation
+          const data = usePin
             ? await api.login(profile.email,passwordInput.value,mode,true)
             : await api.login(emailInput.value.trim(), passwordInput.value, officer ? 'officer' : undefined);
-          await onSuccess(data.user, mode);
+          await onSuccess(data.user, mode, usePin);
         } catch (err) {
           let message = err.message || 'Check your credentials.';
-          if (officer && err.code === 'INVALID_CREDENTIALS') {
+          if (usePin && err.code === 'INVALID_PRESENTATION') {
+            if (!await api.presentationActive().catch(()=>false)) {
+              showActivation(local
+                ? 'Open FasalProof Presentation.html on your PC to use PINs on the live website.'
+                : 'Choose FasalProof Presentation.html from your FasalProof folder once per browser session. We’ll retry your PIN automatically.');
+              return;
+            }
+            message = 'Check the PIN for '+profile.title+' or use the corner menu to switch workspaces.';
+            passwordInput.select();
+          } else if (officer && err.code === 'INVALID_CREDENTIALS') {
             message = local
               ? 'Check the officer email and local password. The live site uses a separate password.'
               : 'Check the officer email and cloud password. Localhost uses a separate password.';
           }
           errorSlot.appendChild(alertBanner('error', 'Sign in failed', message));
+        } finally {
           submitBtn.disabled = false;
           submitBtn.textContent = `Sign in as ${profile.title}`;
         }

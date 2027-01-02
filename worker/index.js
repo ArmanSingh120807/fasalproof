@@ -1,5 +1,5 @@
 import { handleLogin, handleLogout, handleMe, requireAuth } from './lib/auth.js';
-import { startPresentation } from './lib/presentation.js';
+import { presentationStatus, startPresentation } from './lib/presentation.js';
 import { handleGetEvidence } from './lib/evidence.js';
 import { jsonError, jsonOk } from './lib/http.js';
 import { isValidUuid } from './lib/validation.js';
@@ -29,8 +29,9 @@ export default {
       });
     }
 
-    if (pathname === '/api/auth/presentation' && method === 'POST') {
-      return startPresentation(request, env);
+    if (pathname === '/api/auth/presentation') {
+      if (method === 'GET') return presentationStatus(request, env);
+      if (method === 'POST') return startPresentation(request, env);
     }
 
     if (pathname === '/api/auth/login' && method === 'POST') {

@@ -17,7 +17,7 @@ const appRoot = document.getElementById('app');
 let currentUser = null;
 let sessionExpiredFlag = false;
 let workspaceMode = 'farmer';
-let presentation = window.sessionStorage.getItem('fp_presentation') === 'active';
+let presentation = false;
 
 function navigate(path) {
   if (window.location.pathname + window.location.search !== path) {
@@ -41,7 +41,6 @@ async function handleLogout(nextMode = 'farmer', endPresentation = false) {
     if (currentUser || endPresentation) await api.logout(endPresentation);
     if (endPresentation) {
       presentation = false;
-      window.sessionStorage.removeItem('fp_presentation');
     }
   } catch {
     appRoot.querySelector('main').prepend(alertBanner('error', 'Sign out failed', 'Check your connection and try again.'));
@@ -184,7 +183,8 @@ function renderRoute() {
         sessionExpired: sessionExpiredFlag,
         switchingAccount: Boolean(currentUser),
         initialMode: officer ? 'officer' : path === '/login' ? url.searchParams.get('mode') : 'farmer',
-        onSuccess: async (user, mode) => {
+        onSuccess: async (user, mode, usedPin) => {
+          presentation = Boolean(usedPin);
           sessionExpiredFlag = false;
           currentUser = user;
           workspaceMode = user.role === 'farmer' && mode === 'sahayak' ? 'sahayak' : user.role;
@@ -275,14 +275,15 @@ function renderRoute() {
 }
 
 async function bootstrap() {
-  if (window.location.pathname === '/login' && window.location.hash === '#presentation') {
-    window.history.replaceState({}, '', '/login');
-    window.sessionStorage.setItem('fp_presentation','active');
-    presentation = true;
+  const launched = window.location.pathname === '/login' && window.location.hash === '#presentation';
+  if (launched) window.history.replaceState({}, '', '/login');
+  renderShell(el('section', { className: 'card' }, el('p', {}, 'Connecting to FasalProof...')));
+  const active = api.presentationActive().catch(()=>false);
+  if (launched) {
+    presentation = await active;
     renderRoute();
     return;
   }
-  renderShell(el('section', { className: 'card' }, el('p', {}, 'Connecting to FasalProof...')));
   try {
     currentUser = await api.getMe();
     workspaceMode = currentUser.role === 'farmer' && window.sessionStorage.getItem('fp_assisted') === currentUser.id
@@ -301,6 +302,7 @@ async function bootstrap() {
     }
     currentUser = null;
   }
+  presentation = await active;
   renderRoute();
 }
 

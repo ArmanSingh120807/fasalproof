@@ -49,6 +49,20 @@ export async function apiFetch(path, options = {}) {
 
 export const api = {
   getMe: () => apiFetch('/api/me'),
+  presentationActive: async () => (await apiFetch('/api/auth/presentation'))?.active === true,
+  activatePresentation: async file => {
+    // Read only the expected field as text. Never render or upload the HTML file.
+    const site = 'https://fasalproof.fasalproof-demo.workers.dev';
+    if (window.location.origin !== site) throw new Error('Open your private shortcut on the live site.');
+    const html = file.size <= 4096 ? await file.text() : '';
+    const key = html.match(/<input type="hidden" name="key" value="([a-f0-9]{64})">/)?.[1];
+    if (!key || !html.includes('action="'+site+'/api/auth/presentation"')) {
+      throw new Error('Choose the original FasalProof Presentation.html file.');
+    }
+    await apiFetch('/api/auth/presentation',{
+      method:'POST',headers:{Accept:'application/json'},body:new URLSearchParams({key})
+    });
+  },
   login: (email, password, portal, presentation = false) =>
     apiFetch('/api/auth/login', {
       method: 'POST',
