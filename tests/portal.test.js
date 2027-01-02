@@ -105,6 +105,24 @@ it('shows the officer exactly what contributed to the evidence rating',()=>{
   expect(rating.querySelectorAll('.met')).toHaveLength(3);
 });
 
+it('presents a single numeric field for the selected workspace only in presentation mode',async()=>{
+  const login=vi.spyOn(api,'login').mockResolvedValue({user:{role:'farmer'}});
+  for(const initialMode of ['farmer','sahayak','officer']){
+    const view=renderLoginView({onSuccess:vi.fn(),presentation:true,initialMode});
+    document.body.replaceChildren(view);
+    const field=view.querySelector('#login-password');
+    expect(field.inputMode).toBe('numeric');
+    expect(field.maxLength).toBe(1);
+    expect(view.querySelector('#login-email').readOnly).toBe(true);
+    field.value='6';
+    view.querySelector('[type="submit"]').click();
+    await vi.waitFor(()=>expect(login).toHaveBeenLastCalledWith(view.querySelector('#login-email').value,'6',initialMode,true));
+  }
+  const normal=renderLoginView({onSuccess:vi.fn()});
+  expect(normal.textContent).not.toContain('Presentation PIN');
+  expect(normal.querySelector('#login-password').maxLength).not.toBe(1);
+});
+
 it('defaults to farmer and only shows the selected sign-in form', () => {
   const view = renderLoginView({onSuccess:vi.fn()});
   expect(view.textContent).toContain('Sign in as Farmer');

@@ -17,6 +17,7 @@ const appRoot = document.getElementById('app');
 let currentUser = null;
 let sessionExpiredFlag = false;
 let workspaceMode = 'farmer';
+let presentation = window.sessionStorage.getItem('fp_presentation') === 'active';
 
 function navigate(path) {
   if (window.location.pathname + window.location.search !== path) {
@@ -35,9 +36,13 @@ setSessionExpiredHandler(() => {
   navigate(officer ? '/login?mode=officer' : '/login');
 });
 
-async function handleLogout(nextMode = 'farmer') {
+async function handleLogout(nextMode = 'farmer', endPresentation = false) {
   try {
-    if (currentUser) await api.logout();
+    if (currentUser || endPresentation) await api.logout(endPresentation);
+    if (endPresentation) {
+      presentation = false;
+      window.sessionStorage.removeItem('fp_presentation');
+    }
   } catch {
     appRoot.querySelector('main').prepend(alertBanner('error', 'Sign out failed', 'Check your connection and try again.'));
     return;
@@ -77,8 +82,8 @@ function renderShell(contentNode, viewer = currentUser) {
     navButtons.push(
       el(
         'button',
-        { type: 'button', className: 'nav-btn sign-out', onClick: () => handleLogout() },
-        'Sign out'
+        { type: 'button', className: 'nav-btn sign-out', onClick: () => handleLogout('farmer',presentation) },
+        presentation ? 'End presentation' : 'Sign out'
       )
     );
   }
@@ -93,7 +98,8 @@ function renderShell(contentNode, viewer = currentUser) {
       el('div', { className: 'workspace-menu-label' }, 'Switch workspace'),
       el('button', { type: 'button', onClick: () => switchWorkspace('farmer') }, 'Farmer'),
       el('button', { type: 'button', onClick: () => switchWorkspace('sahayak') }, 'Sahayak assisted filing'),
-      el('button', { type: 'button', onClick: () => switchWorkspace('officer') }, 'Officer review')
+      el('button', { type: 'button', onClick: () => switchWorkspace('officer') }, 'Officer review'),
+      presentation && el('button',{type:'button',onClick:()=>handleLogout('farmer',true)},'End presentation')
     )
   );
 
@@ -174,6 +180,7 @@ function renderRoute() {
   if (!currentUser || (officer && currentUser.role !== 'officer')) {
     renderShell(
       renderLoginView({
+        presentation,
         sessionExpired: sessionExpiredFlag,
         switchingAccount: Boolean(currentUser),
         initialMode: officer ? 'officer' : path === '/login' ? url.searchParams.get('mode') : 'farmer',
@@ -268,6 +275,13 @@ function renderRoute() {
 }
 
 async function bootstrap() {
+  if (window.location.pathname === '/login' && window.location.hash === '#presentation') {
+    window.history.replaceState({}, '', '/login');
+    window.sessionStorage.setItem('fp_presentation','active');
+    presentation = true;
+    renderRoute();
+    return;
+  }
   renderShell(el('section', { className: 'card' }, el('p', {}, 'Connecting to FasalProof...')));
   try {
     currentUser = await api.getMe();

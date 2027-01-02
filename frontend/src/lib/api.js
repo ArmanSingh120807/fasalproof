@@ -49,13 +49,13 @@ export async function apiFetch(path, options = {}) {
 
 export const api = {
   getMe: () => apiFetch('/api/me'),
-  login: (email, password, portal) =>
+  login: (email, password, portal, presentation = false) =>
     apiFetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password, portal })
+      body: JSON.stringify({ email, password, portal, ...(presentation && {presentation:true}) })
     }),
-  logout: () => apiFetch('/api/auth/logout', { method: 'POST' }),
+  logout: (endPresentation = false) => apiFetch('/api/auth/logout'+(endPresentation ? '?endPresentation=1' : ''), { method: 'POST' }),
   listFarms: () => apiFetch('/api/farms'),
   getFarm: (id) => apiFetch(`/api/farms/${encodeURIComponent(id)}`),
   createFarm: (formData) => apiFetch('/api/farms', { method: 'POST', body: formData }),

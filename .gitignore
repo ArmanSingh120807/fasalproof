@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .wrangler/
+/FasalProof Presentation.html
 .dev.vars
 .env
 .env.*

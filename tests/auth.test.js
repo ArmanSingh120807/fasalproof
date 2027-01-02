@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTestHarness } from './helpers/test-env.js';
+import { randomTokenHex,sha256Hex } from '../worker/lib/crypto.js';
 
 describe('Authentication, Sessions & Role Enforcement', () => {
   let h;
@@ -10,6 +11,55 @@ describe('Authentication, Sessions & Role Enforcement', () => {
 
   afterEach(async () => {
     await h.dispose();
+  });
+
+  it('requires the private launcher, the matching portal, account and PIN, and expires demo access',async()=>{
+    const key=randomTokenHex();
+    const {farmerA,farmerB,officer}=h.users;
+    const entry=(portal,user,pin)=>sha256Hex(JSON.stringify([key,portal,user.email,pin]));
+    const config={expires:Date.now()+86400000,keyHash:await sha256Hex(key),pins:{
+      farmer:await entry('farmer',farmerA,'7'),sahayak:await entry('sahayak',farmerA,'8'),
+      officer:await entry('officer',officer,'9')
+    }};
+    const open=value=>h.callApi('/api/auth/presentation',{method:'POST',body:new URLSearchParams({key:value})});
+    expect((await open(key)).status).toBe(403);
+    h.env.PRESENTATION_ACCESS=JSON.stringify(config);
+    expect((await open(randomTokenHex())).status).toBe(403);
+    const start=await open(key);
+    expect(start.status).toBe(303);
+    expect(start.headers.get('Location')).toBe('/login#presentation');
+    const grant=start.headers.get('Set-Cookie');
+    expect(grant).toContain('HttpOnly');
+    expect(grant).toContain('SameSite=Strict');
+    const cookie=grant.split(';')[0];
+    const login=(user,portal,password,Cookie=cookie,Origin='http://localhost',presentation=true)=>
+      h.callApi('/api/auth/login',{method:'POST',headers:{Cookie,Origin,'Content-Type':'application/json'},
+        body:JSON.stringify({email:user.email,portal,password,presentation,role:'officer'})});
+    expect((await login(officer,'officer','9','')).status).toBe(401);
+    expect((await login(officer,'officer','9',cookie,'https://example.org')).status).toBe(401);
+    expect((await login(officer,'officer','9',cookie,'http://localhost',false)).status).toBe(401);
+    expect((await login(farmerA,'farmer','8')).status).toBe(401);
+    expect((await login(farmerB,'farmer','7')).status).toBe(401);
+    expect((await login(farmerA,'officer','9')).status).toBe(401);
+    expect((await login(officer,'constructor','9')).status).toBe(401);
+    for (const [user,portal,pin] of [[farmerA,'farmer','7'],[farmerA,'sahayak','8'],[officer,'officer','9']]) {
+      const result=await login(user,portal,pin);
+      expect(result.status).toBe(200);
+      const data=await result.json();
+      expect(data.user.id).toBe(user.id);
+      expect(data.user.role).toBe(user.role);
+      expect(JSON.stringify(data)).not.toContain(key);
+      expect(result.headers.get('Set-Cookie')).toContain('Max-Age=7200');
+      const headers={Cookie:result.headers.get('Set-Cookie').split(';')[0]+'; '+cookie};
+      expect((await h.callApi('/api/claims?view=officer',{headers})).status).toBe(user===officer ? 200 : 403);
+      const end=await h.callApi('/api/auth/logout?endPresentation=1',{method:'POST',headers});
+      expect(end.headers.get('Set-Cookie')).toContain('fp_presenter=;');
+      expect((await h.callApi('/api/me',{headers})).status).toBe(401);
+    }
+    h.env.PRESENTATION_ACCESS=JSON.stringify({...config,expires:Date.now()-1});
+    expect((await open(key)).status).toBe(403);
+    expect((await login(officer,'officer','9')).status).toBe(401);
+    expect(await h.loginAs(officer)).toContain('fp_session=');
   });
 
   it('denies unauthenticated access to protected endpoints', async () => {

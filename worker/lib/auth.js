@@ -1,5 +1,6 @@
 import { parseCookies, jsonError, jsonOk, parseJsonBody } from './http.js';
 import { randomTokenHex, sha256Hex, verifyPassword } from './crypto.js';
+import { clearPresentation, presentationTTL } from './presentation.js';
 
 export const SESSION_COOKIE_NAME = 'fp_session';
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
@@ -93,8 +94,11 @@ export async function handleLogin(request, env) {
     return jsonError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
   }
 
-  const valid = await verifyPassword(password, user.password_hash);
-  if (!valid) {
+  let ttl = SESSION_TTL_SECONDS;
+  if (body.presentation === true) {
+    ttl = await presentationTTL(request,env,user,body);
+    if (!ttl) return jsonError(401,'INVALID_PRESENTATION','Check the PIN or reopen your private presentation shortcut.');
+  } else if (!await verifyPassword(password, user.password_hash)) {
     return jsonError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
   }
 
@@ -106,7 +110,7 @@ export async function handleLogin(request, env) {
   const tokenHash = await sha256Hex(rawToken);
   const sessionId = crypto.randomUUID();
   const now = new Date();
-  const expiresAt = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000).toISOString();
+  const expiresAt = new Date(now.getTime() + ttl * 1000).toISOString();
 
   const create = env.DB.prepare(
     'INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)'
@@ -129,7 +133,7 @@ export async function handleLogin(request, env) {
       }
     },
     200,
-    { 'Set-Cookie': buildSessionCookie(request, rawToken, SESSION_TTL_SECONDS) }
+    { 'Set-Cookie': buildSessionCookie(request, rawToken, ttl) }
   );
 }
 
@@ -140,9 +144,13 @@ export async function handleLogout(request, env) {
     const tokenHash = await sha256Hex(rawToken);
     await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
   }
-  return jsonOk({ ok: true }, 200, {
+  const response = jsonOk({ ok: true }, 200, {
     'Set-Cookie': buildSessionCookie(request, '', 0)
   });
+  if (new URL(request.url).searchParams.get('endPresentation')==='1') {
+    response.headers.append('Set-Cookie',clearPresentation(request));
+  }
+  return response;
 }
 
 export async function handleMe(request, env) {

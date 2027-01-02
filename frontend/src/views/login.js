@@ -20,7 +20,7 @@ const LOGIN_PROFILES = {
   }
 };
 
-export function renderLoginView({ onSuccess, sessionExpired, initialMode = 'farmer', switchingAccount = false }) {
+export function renderLoginView({ onSuccess, sessionExpired, initialMode = 'farmer', switchingAccount = false, presentation = false }) {
   const mode = Object.hasOwn(LOGIN_PROFILES, initialMode) ? initialMode : 'farmer';
   const profile = LOGIN_PROFILES[mode];
   const officer = mode === 'officer';
@@ -41,6 +41,7 @@ export function renderLoginView({ onSuccess, sessionExpired, initialMode = 'farm
     name: 'email',
     required: true,
     autocomplete: officer ? 'section-officer username' : 'username',
+    readOnly: presentation,
     value: profile.email
   });
 
@@ -50,7 +51,8 @@ export function renderLoginView({ onSuccess, sessionExpired, initialMode = 'farm
     name: 'password',
     required: true,
     autocomplete: officer ? 'section-officer current-password' : 'current-password',
-    placeholder: 'Enter password'
+    placeholder: presentation ? 'Enter PIN' : 'Enter password',
+    ...(presentation && { inputMode:'numeric',maxLength:1,pattern:'[0-9]',autocomplete:'one-time-code' })
   });
 
   const submitBtn = el('button', { type: 'submit', className: 'btn btn-primary' }, `Sign in as ${profile.title}`);
@@ -65,7 +67,9 @@ export function renderLoginView({ onSuccess, sessionExpired, initialMode = 'farm
         submitBtn.disabled = true;
         submitBtn.textContent = 'Signing in...';
         try {
-          const data = await api.login(emailInput.value.trim(), passwordInput.value, officer ? 'officer' : undefined);
+          const data = presentation
+            ? await api.login(profile.email,passwordInput.value,mode,true)
+            : await api.login(emailInput.value.trim(), passwordInput.value, officer ? 'officer' : undefined);
           await onSuccess(data.user, mode);
         } catch (err) {
           let message = err.message || 'Check your credentials.';
@@ -81,7 +85,7 @@ export function renderLoginView({ onSuccess, sessionExpired, initialMode = 'farm
       }
     },
     el('div', { className: 'field' }, el('label', { for: 'login-email' }, 'Email address'), emailInput),
-    el('div', { className: 'field' }, el('label', { for: 'login-password' }, 'Password'),
+    el('div', { className: 'field' }, el('label', { for: 'login-password' }, presentation ? 'Presentation PIN' : 'Password'),
       el('div',{className:'password-wrap'}, passwordInput,
         el('button',{type:'button','aria-label':'Show password', onClick:e=>{
           const show = passwordInput.type === 'password';
@@ -100,7 +104,9 @@ export function renderLoginView({ onSuccess, sessionExpired, initialMode = 'farm
       { className: 'card login-card' },
       el('span',{className:'eyebrow'},profile.title + ' portal' + (officer ? ' · ' + environment : '')),
       el('h1', {}, mode === 'farmer' ? 'Welcome back' : `${profile.title} sign in`),
-      el('p', { className: 'muted' }, officer
+      el('p', { className: 'muted' }, presentation
+        ? 'Use your one-digit PIN. Switch workspaces from the corner menu.'
+        : officer
         ? (local ? 'Use your local officer password.' : 'Use your cloud officer password.') +
           (switchingAccount ? ' Signing in will switch this browser to Officer.' : '')
         : profile.description),

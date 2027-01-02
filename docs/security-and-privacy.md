@@ -1,5 +1,11 @@
 # FasalProof — Security and Privacy Threat Model
 
+## Private presentation sign-in
+
+The optional local launcher holds a 256-bit random key. Keep the HTML file private like a password. It posts the key over HTTPS to `/api/auth/presentation` and the Worker sets a two-hour HttpOnly cookie. The server checks the key, selected portal, demo email and PIN against a digest configured in the `PRESENTATION_ACCESS` Worker secret. Without the launcher a PIN grants no access. Sahayak uses the same farmer identity for assisted filing. Officer access still requires the officer identity in D1.
+
+Use a private browser window on a trusted device. Switch workspaces from the menu and choose **End presentation** when finished to clear the cookie and sign out. Removing the Worker secret disables new PIN logins. Existing signed-in sessions expire within two hours. Never publish the launcher or include its contents in a build.
+
 Optional public image search requires a separate, provider-specific officer confirmation. Store `SCRAPPA_API_KEY` or `GOOGLE_VISION_API_KEY` in Worker secrets and the ignored local environment only. Use synthetic photos for the demo. The service receives photo bytes which may contain metadata. The Worker never creates public evidence URLs or fetches suggested links. Only source domains and per-view outcomes are retained alongside the consent record. Manual Lens upload is a separate user action. Keep downloaded photos off shared devices.
 
 ## 1. Cross-Farmer Access (IDOR Prevention)
